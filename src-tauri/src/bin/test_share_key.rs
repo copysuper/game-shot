@@ -3,7 +3,7 @@
 //! 核心解决:
 //! 1. 彻底解决 1/2 的排队补录 BUG:
 //!    在关闭 Game Bar 时，彻底杀灭所有后台服务进程 (GameBarFTServer.exe, GameBar.exe 等)，
-//!    并在注册表中关闭 AppCaptureEnabled 与 Nexus 绑定，彻底清空内核中的排队队列！
+//!    并在注册表中关闭 AppCaptureEnabled，彻底清空内核中的排队队列！
 //!
 //! 2. 彻底破解物理 Share 键捕获:
 //!    使用 Win32 Raw Input (RIDEV_INPUTSINK 后台无焦点监听):
@@ -25,14 +25,14 @@ use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD,
 };
 use windows::Win32::UI::Input::{
-    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
-    RAWINPUTHEADER, RIDEV_INPUTSINK, RID_INPUT,
+    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
+    RIDEV_INPUTSINK, RID_INPUT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    PostQuitMessage, RegisterClassW, SetWindowsHookExW, UnhookWindowsHookEx,
-    HHOOK, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_DESTROY, WM_INPUT, WM_KEYDOWN,
-    WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_OVERLAPPED,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, PostQuitMessage,
+    RegisterClassW, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG,
+    WH_KEYBOARD_LL, WM_DESTROY, WM_INPUT, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WNDCLASSW, WS_OVERLAPPED,
 };
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
@@ -113,11 +113,6 @@ fn show_gamebar_status() {
         w!("Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR"),
         w!("AppCaptureEnabled"),
     );
-    let nexus_bar = read_reg_dword(
-        HKEY_CURRENT_USER,
-        w!("Software\\Microsoft\\GameBar"),
-        w!("UseNexusForGameBarEnabled"),
-    );
 
     println!("------------------------------------------------------------");
     println!("  【当前注册表物理状态】");
@@ -127,14 +122,6 @@ fn show_gamebar_status() {
             0 => "0 (已彻底禁用截屏/录屏)",
             1 => "1 (系统开启中)",
             _ => "其他值",
-        })
-    );
-    println!(
-        "   - UseNexusForGameBarEnabled: {:?}",
-        nexus_bar.as_ref().map(|v| match v {
-            0 => "0 (已禁用手柄按键唤起 Game Bar)",
-            1 => "1 (手柄唤起开启中)",
-            _ => "未配置/默认开启",
         })
     );
     println!("------------------------------------------------------------");
@@ -149,17 +136,11 @@ fn set_gamebar_enabled(enabled: bool) {
         w!("AppCaptureEnabled"),
         val,
     );
-    let _ = write_reg_dword(
-        HKEY_CURRENT_USER,
-        w!("Software\\Microsoft\\GameBar"),
-        w!("UseNexusForGameBarEnabled"),
-        val,
-    );
 }
 
-/// 强力彻底杀灭 Game Bar 所有服务进程，彻底抹杀积压在内存中的按键队列！
+/// 强力彻底杀灭 Game Bar 相关服务与界面进程，摧毁内存上下文与排队队列！
 fn kill_all_gamebar_processes_hard() {
-    println!("  🔄 正在粉碎 Game Bar 后台队列服务器进程...");
+    println!("  🔄 正在粉碎 Game Bar 相关进程树...");
     let targets = [
         "GameBarFTServer.exe",
         "GameBar.exe",
@@ -172,7 +153,7 @@ fn kill_all_gamebar_processes_hard() {
             .args(["/F", "/IM", proc])
             .output();
     }
-    println!("  ✅ 内存任务队列已全部清空！");
+    println!("  ✅ Game Bar 进程树与内存任务队列已全部清空！");
 }
 
 fn write_reg_dword(hkey: HKEY, subkey: PCWSTR, val_name: PCWSTR, val: u32) -> Result<(), String> {
@@ -262,9 +243,16 @@ fn run_all_seeing_sniffer() {
             class_name,
             w!("GameShotSnifferWindow"),
             WS_OVERLAPPED,
-            0, 0, 0, 0,
-            None, None, None, None,
-        ).unwrap_or(HWND::default());
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap_or(HWND::default());
 
         // 注册全方位 Raw Input 设备 (后台 RIDEV_INPUTSINK)
         let rids = [
@@ -332,7 +320,11 @@ fn run_all_seeing_sniffer() {
 }
 
 /// 拦截键盘事件 (包括手柄复合设备发送的虚拟键码)
-unsafe extern "system" fn low_level_keyboard_proc(ncode: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn low_level_keyboard_proc(
+    ncode: i32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     if ncode >= 0 {
         let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
         let msg = wparam.0 as u32;
@@ -376,7 +368,12 @@ unsafe extern "system" fn low_level_keyboard_proc(ncode: i32, wparam: WPARAM, lp
 }
 
 /// 处理 Raw Input 原始消息
-unsafe extern "system" fn raw_input_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn raw_input_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     if msg == WM_INPUT {
         let mut size = 0u32;
         let hraw = HRAWINPUT(lparam.0 as *mut _);
@@ -412,35 +409,52 @@ unsafe extern "system" fn raw_input_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARA
                     let payload_ptr = std::ptr::addr_of!(raw.data.hid.bRawData) as *const u8;
                     let payload = std::slice::from_raw_parts(payload_ptr, total_len);
 
-                    static mut LAST_PAYLOAD: Vec<u8> = Vec::new();
-                    static mut LAST_TRIGGER: Option<std::time::Instant> = None;
+                    static LAST_PAYLOAD: std::sync::Mutex<Vec<u8>> =
+                        std::sync::Mutex::new(Vec::new());
+                    static LAST_TRIGGER: std::sync::Mutex<Option<std::time::Instant>> =
+                        std::sync::Mutex::new(None);
 
-                    if LAST_PAYLOAD.is_empty() {
-                        LAST_PAYLOAD = payload.to_vec();
-                        println!("  🎮 [RawInput 初始硬件底噪 ({} 字节)]: {:02X?}", total_len, payload);
+                    let mut last_payload = LAST_PAYLOAD.lock().unwrap();
+                    let mut last_trigger = LAST_TRIGGER.lock().unwrap();
+
+                    if last_payload.is_empty() {
+                        *last_payload = payload.to_vec();
+                        println!(
+                            "  🎮 [RawInput 初始硬件底噪 ({} 字节)]: {:02X?}",
+                            total_len, payload
+                        );
                         let _ = io::stdout().flush();
-                    } else if LAST_PAYLOAD.len() == payload.len() {
+                    } else if last_payload.len() == payload.len() {
                         let mut diffs = Vec::new();
                         for i in 0..payload.len() {
-                            if LAST_PAYLOAD[i] != payload[i] {
-                                diffs.push((i, LAST_PAYLOAD[i], payload[i]));
+                            if last_payload[i] != payload[i] {
+                                diffs.push((i, last_payload[i], payload[i]));
                             }
                         }
 
                         if !diffs.is_empty() {
                             print!("  🎯 [手柄硬件电平变化] ");
                             for (idx, old_val, new_val) in &diffs {
-                                print!("[字节 #{} 从 0x{:02X} -> 0x{:02X}] ", idx, old_val, new_val);
+                                print!(
+                                    "[字节 #{} 从 0x{:02X} -> 0x{:02X}] ",
+                                    idx, old_val, new_val
+                                );
 
                                 // 🎯 物理 Share 键专属指纹: 字节 #12 的 0x08 位发生跳变！
                                 if *idx == 12 && ((*old_val ^ *new_val) & 0x08 != 0) {
                                     let now = std::time::Instant::now();
-                                    let should_trig = LAST_TRIGGER.map(|t| now.duration_since(t).as_millis() > 250).unwrap_or(true);
+                                    let should_trig = last_trigger
+                                        .map(|t| now.duration_since(t).as_millis() > 250)
+                                        .unwrap_or(true);
                                     if should_trig {
-                                        LAST_TRIGGER = Some(now);
+                                        *last_trigger = Some(now);
                                         println!("\n  📸✨ ===> 【🎯 物理 Share 键精准命中 (字节 #12 电平跳变 0x{:02X} -> 0x{:02X})】！", old_val, new_val);
                                         println!("  🔊 播放快门音效！");
-                                        let _ = PlaySoundW(w!("SystemNotification"), None, SND_ALIAS | SND_ASYNC);
+                                        let _ = PlaySoundW(
+                                            w!("SystemNotification"),
+                                            None,
+                                            SND_ALIAS | SND_ASYNC,
+                                        );
                                     }
                                 }
                             }
@@ -448,7 +462,7 @@ unsafe extern "system" fn raw_input_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARA
                             let _ = io::stdout().flush();
                         }
 
-                        LAST_PAYLOAD = payload.to_vec();
+                        *last_payload = payload.to_vec();
                     }
                 }
             }
@@ -477,15 +491,23 @@ fn poll_xinput_loop() {
                 EventType::ButtonPressed(btn, code) => {
                     println!("  [XInput 手柄] 按键按下: {:?} (Code: {:?})", btn, code);
 
-                    if btn == Button::LeftTrigger { lb = true; }
-                    if btn == Button::RightTrigger { rb = true; }
+                    if btn == Button::LeftTrigger {
+                        lb = true;
+                    }
+                    if btn == Button::RightTrigger {
+                        rb = true;
+                    }
 
                     if (lb && rb) || matches!(btn, Button::Mode) {
                         if last_trig.elapsed().as_millis() > 300 {
                             last_trig = Instant::now();
                             println!("\n  📸✨ ===> [XInput] 命中手柄触发 (LB+RB 或 Mode)！");
                             unsafe {
-                                let _ = PlaySoundW(w!("SystemNotification"), None, SND_ALIAS | SND_ASYNC);
+                                let _ = PlaySoundW(
+                                    w!("SystemNotification"),
+                                    None,
+                                    SND_ALIAS | SND_ASYNC,
+                                );
                             }
                         }
                     }
@@ -498,8 +520,12 @@ fn poll_xinput_loop() {
                     }
                 }
                 EventType::ButtonReleased(btn, _) => {
-                    if btn == Button::LeftTrigger { lb = false; }
-                    if btn == Button::RightTrigger { rb = false; }
+                    if btn == Button::LeftTrigger {
+                        lb = false;
+                    }
+                    if btn == Button::RightTrigger {
+                        rb = false;
+                    }
                 }
                 _ => {}
             }
