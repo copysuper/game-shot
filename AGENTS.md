@@ -26,22 +26,22 @@
 
 ```text
 game-shot-main/
-├── Cargo.toml                       # 🌟 根工作空间 (Cargo Workspace 顶层配置)
+├── Cargo.toml                       # 🌟 根工作空间 (Cargo Workspace 顶层配置 + 集中依赖池)
 ├── src/                             # 🌟 Svelte 5 前端 UI 源码
 │
 ├── crates/                          # 🌟 纯系统级基础设施库 (零 Tauri 依赖，高内聚纯 Rust 驱动)
 │   ├── gameshot-input/              # 🎮 手柄底层嗅探库 (原 test_share_key.rs 的工程化落地)
-│   │   ├── Cargo.toml               # 仅依赖 windows (Win32_UI_Input) 与 gilrs
+│   │   ├── Cargo.toml               # 仅声明 windows.workspace = true 与 gilrs.workspace = true
 │   │   ├── src/lib.rs               # 导出 GamepadSniffer、按键指纹识别、事件监听器
 │   │   └── examples/sniffer_cli.rs  # 供终端独立调试的轻量 CLI 测试工具
 │   │
 │   └── gameshot-capture/            # 📸 屏幕抓取与图形图像库 (原 probe_env.rs 的能力落地)
-│       ├── Cargo.toml               # 仅依赖 windows (Direct3D11, DXGI), ravif, image
+│       ├── Cargo.toml               # 依赖统一继承父级
 │       ├── src/lib.rs               # 导出 DxgiCapturer (零拷贝 GPU 抓屏)、HdrEncoder (AVIF/PNG 编码)
 │       └── examples/capture_cli.rs  # 独立抓屏测试脚本
 │
 └── src-tauri/                       # 🌟 桌面应用集成壳 (Tauri 胶水层与业务领域)
-    ├── Cargo.toml                   # 依赖 ../crates/gameshot-input 与 ../crates/gameshot-capture
+    ├── Cargo.toml                   # 依赖继承父级 gameshot-input.workspace = true 等
     ├── tauri.conf.json              # Tauri 桌面窗口与权限配置
     ├── src/
     │   ├── main.rs                  # 极简系统进程启动入口
@@ -54,6 +54,52 @@ game-shot-main/
     │       │   └── mod.rs           # 插件 init() 装配
     │       ├── gamepad/             # 🎮 手柄设置与热键管理 (调用 gameshot-input 驱动)
     │       └── settings/            # ⚙️ 系统配置领域
+```
+
+### 2.2 集中式依赖版本管理规范（Workspace Dependency Inheritance）
+*(类比 Java Maven 父工程的 `<dependencyManagement>`)*
+
+为杜绝多 Crate 之间的版本冲突与重复编译，**严禁在子模块的 `Cargo.toml` 中硬编码第三方库版本号**！
+必须全部提升到**根目录 `Cargo.toml`** 统一收口：
+
+```toml
+# 根目录 Cargo.toml
+[workspace]
+members = ["src-tauri", "crates/*"]
+resolver = "2"
+
+# 🌟 全局依赖池：在此统一锁定版本、特性与本地子模块路径
+[workspace.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Input", "Win32_Graphics_Dxgi", "Win32_Graphics_Direct3D11"] }
+gilrs = { version = "0.11", default-features = false, features = ["xinput"] }
+ravif = { version = "0.13", default-features = false }
+image = "0.25"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["full"] }
+
+# 本地子模块映射
+gameshot-input = { path = "crates/gameshot-input" }
+gameshot-capture = { path = "crates/gameshot-capture" }
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["GameShot Team"]
+license = "MIT"
+```
+
+各子 Crate（如 `crates/gameshot-input/Cargo.toml` 与 `src-tauri/Cargo.toml`）必须无条件使用继承语法：
+```toml
+# 子模块 Cargo.toml 示例
+[package]
+name = "gameshot-input"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+windows.workspace = true # 👈 一句话继承父级锁定版本，禁止私写版本号！
+gilrs.workspace = true
 ```
 
 ---
@@ -122,6 +168,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 3. ❌ **禁止暴力破坏操作系统**：本项目保持 100% 绿色软件属性，禁止在生产代码中执行 `taskkill` 强杀系统 Game Bar 进程或强行篡改注册表，采用系统设置跳转引导（`ms-settings:gaming-gamedvr`）与纯硬件流嗅探（RawInput HID）。
 4. ❌ **禁止参数透传（Parameter Drilling）**：底层方法需要依赖时，应使用对象成员变量（`struct` + `&self` 构造注入），严禁通过方法入参一层层手动往下透传数据库或配置对象。
 5. ❌ **禁止底层库耦合 Tauri**：`crates/` 目录下的纯底层基础设施库严禁引入 `tauri` 作为依赖，必须保持纯净。
+6. ❌ **禁止子 Crate 私自硬编码依赖版本**：所有子模块必须通过 `xxx.workspace = true` 从父级继承，杜绝依赖分裂与重复编译。
 
 ---
 
@@ -129,13 +176,16 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 
 当后续用户要求你“将项目演进为 Cargo Workspace 多 Crate 架构”时，AI 必须严格按照以下 4 步无损迁移：
 
-1. **Step 1: 建立工作空间根配置**
-   - 在项目根目录创建顶层 `Cargo.toml`，配置 `[workspace] members = ["src-tauri", "crates/*"]`。
+1. **Step 1: 建立工作空间根配置与依赖池**
+   - 在项目根目录创建顶层 `Cargo.toml`，配置 `[workspace] members = ["src-tauri", "crates/*"]`；
+   - 在 `[workspace.dependencies]` 中统一锁定 `windows`, `gilrs`, `ravif`, `image`, `serde` 等核心库版本及本地 Crate 路径。
 2. **Step 2: 抽取 `crates/gameshot-input`**
    - 提取 `test_share_key.rs` 中的 Win32 RawInput 监听、手柄报文比对逻辑，封装为 `GamepadSniffer` 结构体；
+   - `Cargo.toml` 中全部采用 `.workspace = true` 继承依赖；
    - 保持独立编译，添加 `examples/sniffer_cli.rs` 作为轻量验证终端。
 3. **Step 3: 抽取 `crates/gameshot-capture`**
-   - 提取 `probe_env.rs` 中的 DirectX 11 显卡与 DXGI 初始化逻辑，实现零拷贝 GPU 抓屏与 AVIF 编码器。
+   - 提取 `probe_env.rs` 中的 DirectX 11 显卡与 DXGI 初始化逻辑，实现零拷贝 GPU 抓屏与 AVIF 编码器；
+   - `Cargo.toml` 依赖统一继承自父级。
 4. **Step 4: 装配回 `src-tauri`**
-   - 在 `src-tauri/Cargo.toml` 中引入本地依赖：`gameshot-input = { path = "../crates/gameshot-input" }`；
+   - 在 `src-tauri/Cargo.toml` 中引入本地依赖：`gameshot-input.workspace = true`；
    - 在 `src-tauri/src/modules/` 下各领域模块中挂载调用，保持 `lib.rs` 极简装配。
