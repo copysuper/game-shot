@@ -29,8 +29,8 @@ impl InputService {
         let initial_trigger = config_service.get_config().shortcut;
         let (sender, receiver) = unbounded::<InputEvent>();
 
-        info!("🎮 [InputService] 启动全局输入监听，初始热键: {:?}", initial_trigger);
-        let sniffer = InputSniffer::start(initial_trigger, sender);
+        let sniffer = Arc::new(Mutex::new(Some(InputSniffer::start(initial_trigger, sender))));
+        let sniffer_for_dispatch = sniffer.clone();
 
         let cfg_clone = config_service.clone();
         let app_clone = app_handle.clone();
@@ -54,6 +54,9 @@ impl InputService {
                         }
                         InputEvent::KeyRecorded(new_key) => {
                             info!("🎯 [InputService] 录制到新快捷键: {:?}", new_key);
+                            if let Some(s) = sniffer_for_dispatch.lock().unwrap().as_ref() {
+                                s.set_target_trigger(new_key.clone());
+                            }
                             let mut cfg = cfg_clone.get_config();
                             cfg.shortcut = new_key.clone();
                             let _ = cfg_clone.update_config(&app_clone, cfg);
@@ -75,7 +78,7 @@ impl InputService {
             .expect("未能创建 gameshot-input-dispatcher 线程");
 
         Self {
-            sniffer: Arc::new(Mutex::new(Some(sniffer))),
+            sniffer,
             config_service,
         }
     }

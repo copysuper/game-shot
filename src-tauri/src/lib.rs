@@ -52,6 +52,8 @@ pub fn run() {
             modules::system::commands::select_directory,
             modules::system::commands::set_autostart,
             modules::system::commands::get_autostart,
+            modules::system::commands::minimize_window,
+            modules::system::commands::close_window,
         ])
         .setup(|app| {
             // 4. 构建系统托盘图标与上下文菜单

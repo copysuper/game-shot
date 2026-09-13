@@ -48,7 +48,7 @@ pub fn encode_hdr_avif(
     // 2. 启动 ravif 进行 10-bit AV1 比特流编码
     let enc = Encoder::new()
         .with_quality(quality)
-        .with_speed(8)
+        .with_speed(10)
         .with_bit_depth(BitDepth::Ten)
         .with_internal_color_model(ColorModel::YCbCr);
 

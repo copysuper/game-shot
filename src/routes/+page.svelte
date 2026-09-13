@@ -147,12 +147,45 @@
     }
   }
 
+  // 窗口层键盘录制捕获 (当前台处于设置界面时直取按键)
+  function handleWindowKeyDown(e: KeyboardEvent) {
+    if (!isRecordingKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    let keyName = "";
+    if (e.key.startsWith("F") && !isNaN(Number(e.key.slice(1)))) {
+      keyName = e.key; // F1 ~ F24
+    } else if (e.key === "PrintScreen") {
+      keyName = "PrintScreen";
+    } else if (e.key === " " || e.code === "Space") {
+      keyName = "Space";
+    } else if (e.key === "Enter") {
+      keyName = "Enter";
+    } else if (e.key === "Escape") {
+      handleCancelRecording();
+      return;
+    } else if (e.key.length === 1) {
+      keyName = e.key.toUpperCase();
+    } else {
+      keyName = e.key;
+    }
+
+    if (keyName) {
+      const newTrigger: TriggerKey = { type: "Keyboard", value: keyName };
+      handleSetShortcutPreset(newTrigger);
+      isRecordingKey = false;
+      cancelRecordingShortcut();
+      statusMessage = `已成功录制快捷键: ${keyName}`;
+    }
+  }
+
   async function handleSetShortcutPreset(preset: TriggerKey) {
     if (!config) return;
     try {
       await setShortcut(preset);
       config.shortcut = preset;
-      statusMessage = `已设置为预设快捷键`;
+      statusMessage = `已成功设置截图按键: ${preset.type === 'Keyboard' ? preset.value : preset.value.name}`;
     } catch (err) {
       console.error("设置快捷键失败:", err);
     }
@@ -193,6 +226,8 @@
     }
   }
 </script>
+
+<svelte:window onkeydown={handleWindowKeyDown} />
 
 <div class="flex flex-col h-screen overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">
   <!-- 自定义现代化标题栏 -->

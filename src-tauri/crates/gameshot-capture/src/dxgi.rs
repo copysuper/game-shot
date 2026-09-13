@@ -140,7 +140,6 @@ impl DxgiCapturer {
             let tex: ID3D11Texture2D = resource.cast().map_err(|e| format!("Cast ID3D11Texture2D 失败: {:?}", e))?;
             let mut tex_desc = D3D11_TEXTURE2D_DESC::default();
             tex.GetDesc(&mut tex_desc);
-            let _ = duplication.ReleaseFrame();
 
             let width = tex_desc.Width as usize;
             let height = tex_desc.Height as usize;
@@ -150,11 +149,6 @@ impl DxgiCapturer {
             } else {
                 ScreenColorFormat::SdrBgra8
             };
-
-            info!(
-                "✅ [DxgiCapturer] DDA 初始化成功: 分辨率={}x{}, 格式={:?}",
-                width, height, color_format
-            );
 
             // 6. 预分配暂存纹理 (Staging Texture)
             let staging_desc = D3D11_TEXTURE2D_DESC {
@@ -177,6 +171,15 @@ impl DxgiCapturer {
 
             let staging_texture = staging_texture.ok_or_else(|| "Staging Texture 指针为空".to_string())?;
 
+            // 立即将探针帧存入暂存纹理，确保持续可用
+            context.CopyResource(&staging_texture, &tex);
+            let _ = duplication.ReleaseFrame();
+
+            info!(
+                "✅ [DxgiCapturer] DDA 初始化成功: 分辨率={}x{}, 格式={:?}, 显存帧已就绪",
+                width, height, color_format
+            );
+
             Ok(Self {
                 _device: device,
                 context,
@@ -195,30 +198,38 @@ impl DxgiCapturer {
     pub fn capture_frame(&mut self) -> Result<RawCapturedFrame, String> {
         unsafe {
             let t_start = Instant::now();
+
+            // 确保当前调用线程绑定至物理交互桌面
+            if let Ok(h_desk) = OpenDesktopW(w!("Default"), DESKTOP_CONTROL_FLAGS(0), false, 0x01FF) {
+                if !h_desk.is_invalid() {
+                    let _ = SetThreadDesktop(h_desk);
+                }
+            }
+
             let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut desktop_resource = None;
 
-            // 循环尝试获取有实际画面的帧
+            // 循环尝试获取有实际画面的新帧
             for _ in 0..10 {
-                let res = self.duplication.AcquireNextFrame(50, &mut frame_info, &mut desktop_resource);
+                let res = self.duplication.AcquireNextFrame(30, &mut frame_info, &mut desktop_resource);
                 if res.is_ok() && desktop_resource.is_some() {
                     break;
                 }
                 if res.is_ok() {
                     let _ = self.duplication.ReleaseFrame();
                 }
-                std::thread::sleep(Duration::from_millis(8));
+                std::thread::sleep(Duration::from_millis(5));
             }
 
-            let resource = desktop_resource.ok_or_else(|| "DDA AcquireNextFrame 超时或未获取到表面".to_string())?;
-            let desktop_texture: ID3D11Texture2D = resource
-                .cast()
-                .map_err(|e| format!("Cast desktop_texture 失败: {:?}", e))?;
-
-            // GPU 显存内高速总线拷贝 (约 0.01ms)
-            self.context.CopyResource(&self.staging_texture, &desktop_texture);
-            // 立即释放当前帧表面，游戏主画面恢复
-            let _ = self.duplication.ReleaseFrame();
+            // 若有新帧，则更新至暂存纹理；若桌面完全静态未发生重绘，则无缝复用暂存纹理最新画面
+            if let Some(resource) = desktop_resource {
+                if let Ok(desktop_texture) = resource.cast::<ID3D11Texture2D>() {
+                    self.context.CopyResource(&self.staging_texture, &desktop_texture);
+                }
+                let _ = self.duplication.ReleaseFrame();
+            } else {
+                debug!("⚡ [DxgiCapturer] 屏幕处于静态无刷新状态，复用当前显存最新帧缓存");
+            }
 
             debug!("⚡ [DxgiCapturer] GPU 表面获取与显存拷贝完成，耗时: {:.2} ms", t_start.elapsed().as_secs_f64() * 1000.0);
 

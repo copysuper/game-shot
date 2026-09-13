@@ -55,3 +55,15 @@ pub async fn get_autostart(
 ) -> Result<bool, String> {
     Ok(system_service.get_autostart())
 }
+
+/// 最小化当前窗口
+#[tauri::command]
+pub async fn minimize_window<R: tauri::Runtime>(window: tauri::Window<R>) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+/// 关闭当前主窗口 (若配置托盘常驻则由生命周期钩子拦截隐藏)
+#[tauri::command]
+pub async fn close_window<R: tauri::Runtime>(window: tauri::Window<R>) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}

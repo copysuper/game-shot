@@ -50,12 +50,9 @@ impl CaptureService {
 
         let cfg = self.config.read().unwrap().clone();
 
-        // 1. 前台快门反馈 (异步触发音效与微光动画，不抢占焦点)
+        // 1. 前台快门音效反馈 (异步低延迟触发)
         if cfg.feedback_sound {
             play_shutter_sound(cfg.feedback_sound_volume);
-        }
-        if cfg.feedback_osd {
-            show_shutter_overlay(cfg.feedback_osd_duration_ms);
         }
 
         // 2. 显存直取抓帧 (支持惰性初始化与热插拔重连)
@@ -65,6 +62,11 @@ impl CaptureService {
             "⚡ [CaptureService] 显存捕获完成: 分辨率={}x{}, 色彩模式={:?}, 耗时={:.2}ms",
             frame.width, frame.height, frame.format, capture_elapsed
         );
+
+        // 3. 显存拷贝安全完成后触发全屏微光 OSD (保证截图画面干净，绝无白光闪烁污染)
+        if cfg.feedback_osd {
+            show_shutter_overlay(cfg.feedback_osd_duration_ms);
+        }
 
         // 3. 识别前台活跃游戏进程与时间元数据
         let game_name = unsafe { get_foreground_process_name() };

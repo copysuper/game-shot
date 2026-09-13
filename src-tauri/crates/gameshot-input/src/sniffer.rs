@@ -444,23 +444,34 @@ fn handle_hid_payload(ctx: &GlobalContext, current_payload: &[u8]) {
 fn vk_to_string(vk: u32) -> Option<String> {
     let name = match vk {
         0x2C => "PrintScreen",
-        0x70 => "F1",
-        0x71 => "F2",
-        0x72 => "F3",
-        0x73 => "F4",
-        0x74 => "F5",
-        0x75 => "F6",
-        0x76 => "F7",
-        0x77 => "F8",
-        0x78 => "F9",
-        0x79 => "F10",
-        0x7A => "F11",
-        0x7B => "F12",
         0x13 => "Pause",
+        0x91 => "ScrollLock",
+        0x2D => "Insert",
+        0x2E => "Delete",
+        0x24 => "Home",
+        0x23 => "End",
+        0x21 => "PageUp",
+        0x22 => "PageDown",
+        0x25 => "ArrowLeft",
+        0x26 => "ArrowUp",
+        0x27 => "ArrowRight",
+        0x28 => "ArrowDown",
         0x20 => "Space",
         0x0D => "Enter",
         0x09 => "Tab",
         0x1B => "Escape",
+        0x08 => "Backspace",
+        0x70..=0x87 => {
+            return Some(format!("F{}", vk - 0x70 + 1));
+        }
+        0x60..=0x69 => {
+            return Some(format!("Num{}", vk - 0x60));
+        }
+        0x6A => "NumMultiply",
+        0x6B => "NumAdd",
+        0x6D => "NumSubtract",
+        0x6E => "NumDecimal",
+        0x6F => "NumDivide",
         0x30..=0x39 => {
             return Some(format!("{}", (vk - 0x30)));
         }
@@ -468,7 +479,40 @@ fn vk_to_string(vk: u32) -> Option<String> {
             let ch = (b'A' + (vk - 0x41) as u8) as char;
             return Some(ch.to_string());
         }
+        0xBA => ";",
+        0xBB => "=",
+        0xBC => ",",
+        0xBD => "-",
+        0xBE => ".",
+        0xBF => "/",
+        0xC0 => "`",
+        0xDB => "[",
+        0xDC => "\\",
+        0xDD => "]",
+        0xDE => "'",
         _ => return None,
     };
     Some(name.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_hook_registration() {
+        let hmod = unsafe {
+            windows::Win32::System::LibraryLoader::GetModuleHandleW(None).ok()
+        };
+        println!("GetModuleHandleW: {:?}", hmod);
+        let hook_none = unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), None, 0)
+        };
+        println!("Hook with None: {:?}", hook_none);
+        let hook_hmod = unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), hmod.map(|h| windows::Win32::Foundation::HINSTANCE(h.0)), 0)
+        };
+        println!("Hook with HMODULE: {:?}", hook_hmod);
+    }
+}
+

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { invoke } from "@tauri-apps/api/core";
   import { AVAILABLE_THEMES, themeManager } from "$lib/theme";
   import {
     Camera,
@@ -20,12 +21,20 @@
 
   const appWindow = getCurrentWindow();
 
-  function minimize() {
-    appWindow.minimize();
+  async function minimize() {
+    try {
+      await appWindow.minimize();
+    } catch {
+      await invoke("minimize_window");
+    }
   }
 
-  function close() {
-    appWindow.close();
+  async function close() {
+    try {
+      await appWindow.close();
+    } catch {
+      await invoke("close_window");
+    }
   }
 
   function selectTheme(themeId: string) {
@@ -38,16 +47,15 @@
 </script>
 
 <header
-  data-tauri-drag-region
   class="acrylic-bar flex items-center justify-between h-10 px-3 select-none relative z-50 text-xs"
 >
-  <!-- 左侧：应用图标与名称 -->
-  <div class="flex items-center space-x-2 pointer-events-none">
-    <div class="flex items-center justify-center w-6 h-6 rounded-md bg-sky-500/20 text-sky-400 border border-sky-500/30">
+  <!-- 左侧与中间区域：应用图标与名称 (可安全拖拽窗口) -->
+  <div data-tauri-drag-region class="flex items-center space-x-2 flex-1 h-full cursor-default">
+    <div class="flex items-center justify-center w-6 h-6 rounded-md bg-sky-500/20 text-sky-400 border border-sky-500/30 pointer-events-none">
       <Camera size={14} class="stroke-[2.5]" />
     </div>
-    <span class="font-semibold tracking-wider text-[13px] text-[var(--text-primary)]">GameShot</span>
-    <span class="text-[10px] px-1.5 py-0.5 rounded badge-tag font-mono font-medium">HDR PRO</span>
+    <span class="font-semibold tracking-wider text-[13px] text-[var(--text-primary)] pointer-events-none">GameShot</span>
+    <span class="text-[10px] px-1.5 py-0.5 rounded badge-tag font-mono font-medium pointer-events-none">HDR PRO</span>
   </div>
 
   <!-- 右侧：多主题切换与窗口操作控制 -->

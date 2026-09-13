@@ -21,6 +21,8 @@ pub fn init<R: Runtime>(service: SystemService) -> TauriPlugin<R> {
             commands::select_directory,
             commands::set_autostart,
             commands::get_autostart,
+            commands::minimize_window,
+            commands::close_window,
         ])
         .build()
 }
