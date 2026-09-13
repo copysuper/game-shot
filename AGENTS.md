@@ -161,7 +161,53 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 
 ---
 
-## 🚫 5. 严苛的红线反模式（AI 必须避开的坑）
+---
+
+## 📝 5. 代码可读性、架构清晰度与注释规约
+
+本项目代码不仅给机器执行，更需要让人（包括不同水平的开发者与未来的维护者）一眼看懂。所有编写的代码必须遵循以下规范：
+
+### 5.1 结构清晰度与单一职责
+* **函数体短小聚焦**：单个函数代码行数原则上控制在 50 行以内。复杂流程（如 DDA 纹理初始化、AVIF 元数据封装）必须拆解为具名私有辅助函数（如 `create_staging_texture`、`inject_cicp_boxes`），通过语义化函数名串联主干业务。
+* **扁平化逻辑，拒绝深层嵌套**：优先使用 Rust `?` 操作符、`let-else`、早期返回（Guard Clause）将缩进控制在 3 层以内。
+* **强类型语义建模**：避免使用晦涩的“魔法数字”或裸元组，为业务概念建立专属 `struct`、`enum` 或语义别名（如 `enum ScreenColorMode { SdrBgra8, HdrScRgbFp16 }`）。
+
+### 5.2 注释规范与底层解释
+* **公共模块与接口文档 (`///`)**：所有对外暴露的 `struct`、`enum`、`pub fn` 必须编写清晰的中文文档注释，明确说明：功能定位、入参含义、返回值以及潜在的错误类型。
+* **硬件与底层 API 必须附带行内说明**：
+  * 涉及 `unsafe` 指针解引用、Win32 API 调用（如 `OpenDesktopW`、`WS_EX_NOACTIVATE`）时，必须注明**调用原因与前置安全保证**；
+  * 涉及硬件二进制报文（如手柄 HID `Byte #12: 0x08`）或图形格式（如 `DXGI_FORMAT_R16G16B16A16_FLOAT`），必须在代码上方标注物理含义；
+  * 复杂数学变换（如 AgX 对数压缩、S-曲线多项式、CICP 盒结构），必须标注算法原理或数学公式出处。
+* **代码意图注释**：避免无意义的字面复述（如 `// i 加 1`），重在解释 **“为什么要这么做 (Why)”** 和 **“边界约束 (Caveat)”**。
+
+---
+
+## 📡 6. 关键节点可观测性与日志规约 (Tracing & Logging)
+
+为确保在无 UI、后台服务或用户遇到偶发故障时能够秒级定位问题，所有模块必须建立完备的结构化日志体系。
+
+### 6.1 统一日志引擎
+* **【严禁】** 在生产代码中使用 `println!` 或 `eprintln!`（测试沙箱 `src/bin` 除外）；
+* 统一引入并使用 `tracing` 门面宏：`tracing::{trace, debug, info, warn, error}`；
+* 日志输出需携带结构化键值（Structured Fields），方便后续接入本地日志轮转与前端 IPC 转发。
+
+### 6.2 关键节点必须埋点 (Must-Log Checkpoints)
+1. **硬件与驱动事件 (`info`)**：
+   * 手柄设备插入/拔出，识别到的 VID/PID 与协议模式；
+   * 活跃显卡适配器与显示器绑定检测结果（如独显 RTX 5070 vs 核显）。
+2. **截屏核心流水线 (`info` / `debug`)**：
+   * 收到按键信号（时间戳、按键源）；
+   * DXGI DDA 抓帧成功，记录检测到的像素格式（SDR vs HDR）与分辨率；
+   * 显存直取耗时、通道重排耗时、编码耗时（毫秒级耗时统计）；
+   * 最终文件成功写入路径及体积。
+3. **降级与异常分支 (`warn` / `error`)**：
+   * 未开启 HDR 自动降级为 SDR 极速直出（`info` / `debug`）；
+   * 桌面无刷新超时或 DDA 表面丢失（`warn`，记录重试次数）；
+   * 所有的 `Result::Err` 返回点必须记录完整的错误链路与上下文（`error`）。
+
+---
+
+## 🚫 7. 严苛的红线反模式（AI 必须避开的坑）
 
 1. ❌ **禁止在 `lib.rs` 中堆砌业务**：`lib.rs` 仅做微内核装配，严禁直接在 `lib.rs` 内编写底层业务逻辑与散装 Command。
 2. ❌ **禁止私自创建水平目录**：不要在根目录下建全局 `controllers/`、`services/`、`daos/`，必须按垂直切片收敛在 `modules/<feature>/` 中。
@@ -169,10 +215,11 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 4. ❌ **禁止参数透传（Parameter Drilling）**：底层方法需要依赖时，应使用对象成员变量（`struct` + `&self` 构造注入），严禁通过方法入参一层层手动往下透传数据库或配置对象。
 5. ❌ **禁止底层库耦合 Tauri**：`crates/` 目录下的纯底层基础设施库严禁引入 `tauri` 作为依赖，必须保持纯净。
 6. ❌ **禁止子 Crate 私自硬编码依赖版本**：所有子模块必须通过 `xxx.workspace = true` 从父级继承，杜绝依赖分裂与重复编译。
+7. ❌ **禁止在生产代码滥用 `println!`**：生产代码必须走统一的 `tracing` 结构化日志规范。
 
 ---
 
-## 🚀 6. Workspace 演进实施路线图 (AI Execution Recipe)
+## 🚀 8. Workspace 演进实施路线图 (AI Execution Recipe)
 
 当后续用户要求你“将项目演进为 Cargo Workspace 多 Crate 架构”时，AI 必须严格按照以下 4 步无损迁移：
 
@@ -189,3 +236,4 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 4. **Step 4: 装配回 `src-tauri`**
    - 在 `src-tauri/Cargo.toml` 中引入本地依赖：`gameshot-input.workspace = true`；
    - 在 `src-tauri/src/modules/` 下各领域模块中挂载调用，保持 `lib.rs` 极简装配。
+
