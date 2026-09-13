@@ -1,0 +1,57 @@
+//! 系统模块 Tauri IPC 命令接口
+
+use super::service::SystemService;
+use crate::modules::config::service::ConfigService;
+use tauri::State;
+
+/// 打开截图保存主文件夹
+#[tauri::command]
+pub async fn open_capture_folder(
+    system_service: State<'_, SystemService>,
+    config_service: State<'_, ConfigService>,
+) -> Result<(), String> {
+    let save_dir = config_service.get_config().save_directory;
+    system_service.open_folder(&save_dir)
+}
+
+/// 打开指定的文件
+#[tauri::command]
+pub async fn open_file_in_viewer(
+    system_service: State<'_, SystemService>,
+    file_path: String,
+) -> Result<(), String> {
+    system_service.open_file(&file_path)
+}
+
+/// 唤起 Windows 游戏 DVR 捕获设置
+#[tauri::command]
+pub async fn open_game_bar_settings(
+    system_service: State<'_, SystemService>,
+) -> Result<(), String> {
+    system_service.open_game_bar_settings()
+}
+
+/// 弹出系统原生文件夹选择弹窗
+#[tauri::command]
+pub async fn select_directory(
+    system_service: State<'_, SystemService>,
+) -> Result<Option<String>, String> {
+    system_service.select_directory()
+}
+
+/// 设置开机自启动
+#[tauri::command]
+pub async fn set_autostart(
+    system_service: State<'_, SystemService>,
+    enable: bool,
+) -> Result<(), String> {
+    system_service.set_autostart(enable)
+}
+
+/// 获取开机自启动状态
+#[tauri::command]
+pub async fn get_autostart(
+    system_service: State<'_, SystemService>,
+) -> Result<bool, String> {
+    Ok(system_service.get_autostart())
+}

@@ -1,0 +1,16 @@
+[package]
+name = "gameshot-capture"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "DXGI Desktop Duplication, AgX tone mapping, and 10-bit HDR AVIF/SDR encoder for GameShot"
+
+[dependencies]
+windows.workspace = true
+ravif.workspace = true
+avif-serialize.workspace = true
+image.workspace = true
+serde.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,93 +1,348 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import TitleBar from "$lib/components/TitleBar.svelte";
+  import ShortcutCard from "$lib/components/ShortcutCard.svelte";
+  import StorageSettings from "$lib/components/StorageSettings.svelte";
+  import NamingTemplateSettings from "$lib/components/NamingTemplateSettings.svelte";
+  import QualitySettings from "$lib/components/QualitySettings.svelte";
+  import FeedbackSettings from "$lib/components/FeedbackSettings.svelte";
+  import CaptureToast from "$lib/components/CaptureToast.svelte";
+
+  import type { AppConfig, CaptureFinishedPayload, TriggerKey } from "$lib/api/types";
+  import { getConfig, saveConfig, onConfigChanged } from "$lib/api/config";
+  import { triggerCapture, getRecentCaptures, onCaptureFinished } from "$lib/api/capture";
+  import {
+    startRecordingShortcut,
+    cancelRecordingShortcut,
+    setShortcut,
+    onShortcutRecorded,
+    onDeviceStatusChanged
+  } from "$lib/api/input";
+  import {
+    openCaptureFolder,
+    openFileInViewer,
+    openGameBarSettings,
+    selectDirectory,
+    setAutostart
+  } from "$lib/api/system";
+  import { themeManager } from "$lib/theme";
+
   import {
     Camera,
     Gamepad2,
+    Keyboard,
+    FolderOpen,
     Sparkles,
-    FolderHeart,
-    Sliders,
-    Monitor,
-    CheckCircle2,
+    Loader2,
+    CheckCircle2
   } from "lucide-svelte";
-  import { invoke } from "@tauri-apps/api/core";
 
-  let statusMsg = $state("核心引擎就绪");
-  let lastTestResult = $state("");
+  let config = $state<AppConfig | null>(null);
+  let isRecordingKey = $state(false);
+  let recentCaptures = $state<CaptureFinishedPayload[]>([]);
+  let toastCapture = $state<CaptureFinishedPayload | null>(null);
+  let isCapturing = $state(false);
+  let statusMessage = $state("准备就绪");
+  let deviceStatus = $state<{ connected: boolean; name: string }>({
+    connected: true,
+    name: "Xbox Controller"
+  });
 
-  async function testGreet() {
+  onMount(() => {
+    let unlisteners: Array<() => void> = [];
+
+    async function initialize() {
+      try {
+        const loadedConfig = await getConfig();
+        config = loadedConfig;
+        themeManager.init(loadedConfig.theme);
+
+        const recents = await getRecentCaptures();
+        recentCaptures = recents;
+
+        // 注册事件监听
+        const unlistenConfig = await onConfigChanged((newCfg) => {
+          config = newCfg;
+        });
+        unlisteners.push(unlistenConfig);
+
+        const unlistenCapture = await onCaptureFinished((payload) => {
+          recentCaptures = [payload, ...recentCaptures.slice(0, 19)];
+          toastCapture = payload;
+          statusMessage = `已截取 ${payload.game_name} (${(payload.file_size / 1024).toFixed(0)} KB)`;
+        });
+        unlisteners.push(unlistenCapture);
+
+        const unlistenRecorded = await onShortcutRecorded((key) => {
+          if (config) {
+            config.shortcut = key;
+          }
+          isRecordingKey = false;
+          statusMessage = `已更新快捷键: ${key.type === 'Keyboard' ? key.value : key.value.name}`;
+        });
+        unlisteners.push(unlistenRecorded);
+
+        const unlistenDevice = await onDeviceStatusChanged((dev) => {
+          deviceStatus = { connected: dev.connected, name: dev.deviceName };
+        });
+        unlisteners.push(unlistenDevice);
+      } catch (err) {
+        console.error("初始化应用配置失败:", err);
+      }
+    }
+
+    initialize();
+
+    return () => {
+      unlisteners.forEach((u) => u());
+    };
+  });
+
+  // 配置持久化辅助函数
+  async function persistConfig(updated: AppConfig) {
+    config = updated;
     try {
-      const res = await invoke<string>("greet", { name: "GameShot Player" });
-      lastTestResult = res;
+      await saveConfig(updated);
     } catch (e) {
-      lastTestResult = `调用失败: ${e}`;
+      console.error("保存配置失败:", e);
+    }
+  }
+
+  // 手动截屏
+  async function handleManualCapture() {
+    if (isCapturing) return;
+    isCapturing = true;
+    statusMessage = "正在执行显存捕获与编码...";
+    try {
+      const res = await triggerCapture();
+      toastCapture = res;
+      statusMessage = `截屏完成: ${res.game_name}`;
+    } catch (err) {
+      statusMessage = `截屏失败: ${err}`;
+      console.error(err);
+    } finally {
+      isCapturing = false;
+    }
+  }
+
+  // 快捷键录制流程
+  async function handleStartRecording() {
+    isRecordingKey = true;
+    statusMessage = "请按下键盘或手柄按键...";
+    try {
+      await startRecordingShortcut();
+    } catch (err) {
+      console.error("开启录制失败:", err);
+      isRecordingKey = false;
+    }
+  }
+
+  async function handleCancelRecording() {
+    isRecordingKey = false;
+    statusMessage = "已取消快捷键录制";
+    try {
+      await cancelRecordingShortcut();
+    } catch (err) {
+      console.error("取消录制失败:", err);
+    }
+  }
+
+  async function handleSetShortcutPreset(preset: TriggerKey) {
+    if (!config) return;
+    try {
+      await setShortcut(preset);
+      config.shortcut = preset;
+      statusMessage = `已设置为预设快捷键`;
+    } catch (err) {
+      console.error("设置快捷键失败:", err);
+    }
+  }
+
+  // 存储路径选择
+  async function handleSelectDirectory() {
+    if (!config) return;
+    try {
+      const newDir = await selectDirectory();
+      if (newDir) {
+        const updated = { ...config, save_directory: newDir };
+        await persistConfig(updated);
+        statusMessage = `存储目录已更新为: ${newDir}`;
+      }
+    } catch (err) {
+      console.error("选择路径失败:", err);
+    }
+  }
+
+  // 主题切换
+  async function handleThemeChange(themeId: string) {
+    if (!config) return;
+    const updated = { ...config, theme: themeId };
+    await persistConfig(updated);
+  }
+
+  // 开机自启动开关
+  async function handleToggleAutostart(enable: boolean) {
+    if (!config) return;
+    try {
+      await setAutostart(enable);
+      const updated = { ...config, autostart: enable };
+      await persistConfig(updated);
+      statusMessage = enable ? "已开启开机自启" : "已关闭开机自启";
+    } catch (err) {
+      console.error("设置自启失败:", err);
     }
   }
 </script>
 
-<main class="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col items-center justify-center p-8 selection:bg-amber-500 selection:text-black">
-  <!-- Header Card -->
-  <div class="w-full max-w-xl bg-zinc-900/60 backdrop-blur-xl border border-zinc-800/80 rounded-3xl p-8 shadow-2xl space-y-6">
-    <!-- Title & Status -->
-    <div class="flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <div class="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
-          <Camera class="w-6 h-6 text-zinc-950" />
+<div class="flex flex-col h-screen overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">
+  <!-- 自定义现代化标题栏 -->
+  <TitleBar currentTheme={config?.theme ?? 'dark'} onThemeChange={handleThemeChange} />
+
+  <!-- 主应用体 (带亚克力毛玻璃质感) -->
+  <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
+    <!-- 顶部快速状态栏 -->
+    <div class="acrylic-bar px-6 py-3.5 flex items-center justify-between shrink-0 shadow-sm">
+      <div class="flex items-center space-x-3">
+        <button
+          onclick={handleManualCapture}
+          disabled={isCapturing}
+          class="btn-primary flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {#if isCapturing}
+            <Loader2 size={15} class="animate-spin" />
+            <span>正在捕获...</span>
+          {:else}
+            <Camera size={15} />
+            <span>立即截屏 (Capture)</span>
+          {/if}
+        </button>
+
+        <button
+          onclick={() => openCaptureFolder()}
+          class="flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors cursor-pointer"
+        >
+          <FolderOpen size={14} class="text-sky-400" />
+          <span>打开截图文件夹</span>
+        </button>
+      </div>
+
+      <!-- 设备状态指示与运行状态 -->
+      <div class="flex items-center space-x-4 text-xs">
+        <div class="flex items-center space-x-1.5 text-[var(--text-secondary)]">
+          <Gamepad2 size={15} class="text-indigo-400" />
+          <span class="text-[11px] font-mono">RawInput HID</span>
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
         </div>
-        <div>
-          <h1 class="text-2xl font-bold tracking-tight bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
-            GameShot
-          </h1>
-          <p class="text-xs text-zinc-400 font-medium">游戏快门 · 高性能游戏真 HDR 捕获工具</p>
+
+        <div class="h-3.5 w-px bg-white/10"></div>
+
+        <div class="flex items-center space-x-1.5 text-[11px] text-[var(--text-muted)] font-mono">
+          <CheckCircle2 size={13} class="text-emerald-400" />
+          <span class="truncate max-w-[240px]">{statusMessage}</span>
         </div>
       </div>
-      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-        <CheckCircle2 class="w-3.5 h-3.5" />
-        {statusMsg}
-      </span>
     </div>
 
-    <!-- Tech Stack Pill Showcase -->
-    <div class="grid grid-cols-3 gap-2.5 pt-2">
-      <div class="bg-zinc-800/40 border border-zinc-800/60 rounded-xl p-3 flex flex-col items-center text-center gap-1">
-        <Monitor class="w-4 h-4 text-amber-400" />
-        <span class="text-xs font-semibold text-zinc-200">DXGI DDA 抓取</span>
-        <span class="text-[10px] text-zinc-500">16-bit FP16 scRGB</span>
-      </div>
-      <div class="bg-zinc-800/40 border border-zinc-800/60 rounded-xl p-3 flex flex-col items-center text-center gap-1">
-        <Sparkles class="w-4 h-4 text-orange-400" />
-        <span class="text-xs font-semibold text-zinc-200">真 HDR AVIF</span>
-        <span class="text-[10px] text-zinc-500">ACES Filmic 色调映射</span>
-      </div>
-      <div class="bg-zinc-800/40 border border-zinc-800/60 rounded-xl p-3 flex flex-col items-center text-center gap-1">
-        <Gamepad2 class="w-4 h-4 text-cyan-400" />
-        <span class="text-xs font-semibold text-zinc-200">手柄免重启接管</span>
-        <span class="text-[10px] text-zinc-500">物理 Share 键 & 扳机马达</span>
-      </div>
-    </div>
+    <!-- 核心滚动配置区域 -->
+    {#if config}
+      <div class="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <!-- 1. 统一截图快捷键 (Unified Shortcut) -->
+        <ShortcutCard
+          shortcut={config.shortcut}
+          isRecording={isRecordingKey}
+          onStartRecording={handleStartRecording}
+          onCancelRecording={handleCancelRecording}
+          onSetPreset={handleSetShortcutPreset}
+        />
 
-    <!-- Feasibility Testing Notice -->
-    <div class="bg-amber-500/10 border border-amber-500/20 rounded-2xl p-4 text-xs text-amber-300/90 leading-relaxed space-y-1">
-      <div class="font-semibold flex items-center gap-1.5 text-amber-400">
-        <Sliders class="w-4 h-4" /> 下一阶段：核心引擎可行性验证 (Phase 1)
-      </div>
-      <p class="text-zinc-400">
-        已准备好独立的 CLI 测试沙盒。随后可通过独立的 Rust 脚本逐项验证 DirectX 显存直取、HDR 色彩导出与手柄接管。
-      </p>
-    </div>
+        <!-- 2. 存储位置与归档 (Storage & Folders) -->
+        <StorageSettings
+          saveDirectory={config.save_directory}
+          folderOrganization={config.folder_organization}
+          recentCapture={recentCaptures.length > 0 ? recentCaptures[0] : null}
+          onSelectDirectory={handleSelectDirectory}
+          onOpenFolder={() => openCaptureFolder()}
+          onOpenFile={(p) => openFileInViewer(p)}
+          onChangeOrganization={(org) => {
+            if (config) persistConfig({ ...config, folder_organization: org });
+          }}
+        />
 
-    <!-- Action Button -->
-    <div class="pt-2 flex items-center justify-between border-t border-zinc-800/60">
-      <button
-        onclick={testGreet}
-        class="cursor-pointer px-4 py-2 rounded-xl text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition-all active:scale-95 flex items-center gap-1.5"
-      >
-        <FolderHeart class="w-3.5 h-3.5 text-zinc-400" />
-        测试 Tauri IPC 管道通信
-      </button>
-      {#if lastTestResult}
-        <span class="text-xs text-emerald-400 font-mono animate-fade-in">
-          {lastTestResult}
-        </span>
-      {/if}
-    </div>
+        <!-- 3. 文件名模版自定义 (Filename Templating) -->
+        <NamingTemplateSettings
+          template={config.filename_template}
+          onChangeTemplate={(tmpl) => {
+            if (config) persistConfig({ ...config, filename_template: tmpl });
+          }}
+        />
+
+        <!-- 4. 格式与画质偏好 (Quality & HDR Strategy) -->
+        <QualitySettings
+          sdrFormat={config.sdr_format}
+          quality={config.quality}
+          hdrStrategy={config.hdr_strategy}
+          tonemapAlgorithm={config.tonemap_algorithm}
+          onChangeSdrFormat={(fmt) => {
+            if (config) persistConfig({ ...config, sdr_format: fmt });
+          }}
+          onChangeQuality={(q) => {
+            if (config) persistConfig({ ...config, quality: q });
+          }}
+          onChangeHdrStrategy={(strat) => {
+            if (config) persistConfig({ ...config, hdr_strategy: strat });
+          }}
+          onChangeTonemapAlgorithm={(algo) => {
+            if (config) persistConfig({ ...config, tonemap_algorithm: algo });
+          }}
+        />
+
+        <!-- 5. 快门反馈与系统常驻 (Feedback & System) -->
+        <FeedbackSettings
+          feedbackSound={config.feedback_sound}
+          feedbackSoundVolume={config.feedback_sound_volume}
+          feedbackOsd={config.feedback_osd}
+          feedbackOsdDurationMs={config.feedback_osd_duration_ms}
+          closeToTray={config.close_to_tray}
+          autostart={config.autostart}
+          silentAutostart={config.silent_autostart}
+          onToggleSound={(en) => {
+            if (config) persistConfig({ ...config, feedback_sound: en });
+          }}
+          onChangeVolume={(v) => {
+            if (config) persistConfig({ ...config, feedback_sound_volume: v });
+          }}
+          onToggleOsd={(en) => {
+            if (config) persistConfig({ ...config, feedback_osd: en });
+          }}
+          onChangeOsdDuration={(dur) => {
+            if (config) persistConfig({ ...config, feedback_osd_duration_ms: dur });
+          }}
+          onToggleCloseToTray={(en) => {
+            if (config) persistConfig({ ...config, close_to_tray: en });
+          }}
+          onToggleAutostart={handleToggleAutostart}
+          onToggleSilentAutostart={(en) => {
+            if (config) persistConfig({ ...config, silent_autostart: en });
+          }}
+          onOpenGameBar={() => openGameBarSettings()}
+        />
+
+        <div class="h-6"></div>
+      </div>
+    {:else}
+      <!-- 加载状态 -->
+      <div class="flex-1 flex flex-col items-center justify-center space-y-3 text-[var(--text-muted)]">
+        <Loader2 size={24} class="animate-spin text-sky-400" />
+        <span class="text-xs">正在装载 GameShot 配置与硬件驱动...</span>
+      </div>
+    {/if}
   </div>
-</main>
+
+  <!-- 浮动通知卡片 (截图完成时弹出) -->
+  {#if toastCapture}
+    <CaptureToast
+      payload={toastCapture}
+      onClose={() => (toastCapture = null)}
+    />
+  {/if}
+</div>

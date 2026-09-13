@@ -1,0 +1,70 @@
+[workspace]
+members = [
+    "src-tauri",
+    "crates/*",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["GameShot Team"]
+license = "MIT"
+repository = "https://github.com/gameshot/gameshot"
+
+[workspace.dependencies]
+# Windows Native API (DirectX 11, DXGI DDA, Win32 Overlay, Sound, RawInput)
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input",
+    "Win32_Media_Audio",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Com",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
+] }
+
+# File Paths
+dirs = "6.0"
+
+# Gamepad Input
+gilrs = { version = "0.11", default-features = false, features = ["xinput"] }
+
+# Image & HDR Encoding
+ravif = { version = "0.13", default-features = false }
+avif-serialize = "0.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+# Serialization & Database
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rusqlite = { version = "0.40", features = ["bundled"] }
+
+# Concurrency, Async & Channels
+tokio = { version = "1.53", features = ["full"] }
+crossbeam-channel = "0.5"
+
+# Logging & Diagnostics
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "time", "local-time"] }
+
+# Local Workspace Crates
+gameshot-input = { path = "crates/gameshot-input" }
+gameshot-capture = { path = "crates/gameshot-capture" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
