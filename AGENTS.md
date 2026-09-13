@@ -19,6 +19,7 @@
 
 本项目拒绝“大平铺水平三层架构”，也拒绝将所有底层硬件驱动与上层业务混杂在单个大包中。
 后端架构划分为两层清晰的世界：
+
 1. **底层基础设施与硬件驱动层**：以 **【Cargo Workspace 独立子 Crates】** 形式存在，100% 独立于 Tauri，无窗口依赖，可独立运行单元测试与 CLI；
 2. **应用业务领域层**：以 **【垂直切片架构 (Vertical Slice)】** 存在于 Tauri 桌面壳子中，负责将底层硬件能力转化为前端业务接口。
 
@@ -57,6 +58,7 @@ game-shot-main/
 ```
 
 ### 2.2 集中式依赖版本管理规范（Workspace Dependency Inheritance）
+
 *(类比 Java Maven 父工程的 `<dependencyManagement>`)*
 
 为杜绝多 Crate 之间的版本冲突与重复编译，**严禁在子模块的 `Cargo.toml` 中硬编码第三方库版本号**！
@@ -90,6 +92,7 @@ license = "MIT"
 ```
 
 各子 Crate（如 `crates/gameshot-input/Cargo.toml` 与 `src-tauri/Cargo.toml`）必须无条件使用继承语法：
+
 ```toml
 # 子模块 Cargo.toml 示例
 [package]
@@ -136,6 +139,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 ```
 
 ### 3.1 严禁“上帝对象（God Object）”与权限隔离
+
 * **【绝对禁止】** 创建一个包含所有 Service 的全局大一统 `AppState`。
 * **【隔离原则】** 接口只允许注入自己领域的依赖（如 `tauri::State<PhotoService>`），杜绝跨域越权访问。
 * **【跨模块通信】** 优先使用事件总线解耦：`app.emit("domain:event_name", payload)`。
@@ -145,6 +149,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 ## 🎨 4. 前端 Svelte 5 编写规约
 
 ### 4.1 强制使用 Svelte 5 Runes 语法
+
 * 状态声明：`let count = $state(0);`
 * 计算属性：`let double = $derived(count * 2);`
 * 副作用监听：`$effect(() => { ... });`
@@ -152,10 +157,12 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 * **【严禁】** 编写已过时的 Svelte 4 语法（如 `export let`、`let:prop`、`$: double = ...` 等）。
 
 ### 4.2 纯静态 SPA 模式
+
 * 根目录 [src/routes/+layout.ts](src/routes/+layout.ts) 必须始终保留 `export const ssr = false;`。
 * 路由嵌套使用 `{@render children()}`，末端 `+page.svelte` 专注渲染自身。
 
 ### 4.3 前端 API 封装规范
+
 * **【禁止裸调】** 禁止在具体页面组件中直接裸写字符串调用 `invoke("command_name")`；
 * 必须在 `src/lib/api/<feature>.ts` 下对后端接口进行统一包装，定义完备的 TypeScript 请求与响应类型。
 
@@ -168,11 +175,13 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 本项目代码不仅给机器执行，更需要让人（包括不同水平的开发者与未来的维护者）一眼看懂。所有编写的代码必须遵循以下规范：
 
 ### 5.1 结构清晰度与单一职责
+
 * **函数体短小聚焦**：单个函数代码行数原则上控制在 50 行以内。复杂流程（如 DDA 纹理初始化、AVIF 元数据封装）必须拆解为具名私有辅助函数（如 `create_staging_texture`、`inject_cicp_boxes`），通过语义化函数名串联主干业务。
 * **扁平化逻辑，拒绝深层嵌套**：优先使用 Rust `?` 操作符、`let-else`、早期返回（Guard Clause）将缩进控制在 3 层以内。
 * **强类型语义建模**：避免使用晦涩的“魔法数字”或裸元组，为业务概念建立专属 `struct`、`enum` 或语义别名（如 `enum ScreenColorMode { SdrBgra8, HdrScRgbFp16 }`）。
 
 ### 5.2 注释规范与底层解释
+
 * **公共模块与接口文档 (`///`)**：所有对外暴露的 `struct`、`enum`、`pub fn` 必须编写清晰的中文文档注释，明确说明：功能定位、入参含义、返回值以及潜在的错误类型。
 * **硬件与底层 API 必须附带行内说明**：
   * 涉及 `unsafe` 指针解引用、Win32 API 调用（如 `OpenDesktopW`、`WS_EX_NOACTIVATE`）时，必须注明**调用原因与前置安全保证**；
@@ -187,11 +196,13 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 为确保在无 UI、后台服务或用户遇到偶发故障时能够秒级定位问题，所有模块必须建立完备的结构化日志体系。
 
 ### 6.1 统一日志引擎
+
 * **【严禁】** 在生产代码中使用 `println!` 或 `eprintln!`（测试沙箱 `src/bin` 除外）；
 * 统一引入并使用 `tracing` 门面宏：`tracing::{trace, debug, info, warn, error}`；
 * 日志输出需携带结构化键值（Structured Fields），方便后续接入本地日志轮转与前端 IPC 转发。
 
 ### 6.2 关键节点必须埋点 (Must-Log Checkpoints)
+
 1. **硬件与驱动事件 (`info`)**：
    * 手柄设备插入/拔出，识别到的 VID/PID 与协议模式；
    * 活跃显卡适配器与显示器绑定检测结果（如独显 RTX 5070 vs 核显）。
@@ -207,7 +218,38 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 
 ---
 
-## 🚫 7. 严苛的红线反模式（AI 必须避开的坑）
+## ⚙️ 7. 配置驱动架构与零硬编码约束 (Config-Driven Architecture)
+
+为保证 GameShot 拥有极高的灵活性与可定制性，所有模块必须遵守配置驱动设计准则：
+
+### 7.1 核心原则：零硬编码 (Zero Hardcoding)
+* **【严禁写死】** 严禁在代码中写死截图保存路径、文件命名模版、格式质量参数、固定按键码或固定主题。
+* **类型安全模型**：所有可配置项必须收敛于统一、强类型的领域配置模型（如 `struct AppConfig`），实现 `Serialize`, `Deserialize`, `Default`。
+* **热更新与响应式分发**：配置在本地以 JSON/TOML 持久化。前端设置修改后，后端应支持热重载（无需重启应用即可生效热键、存储路径与格式策略变更）。
+
+### 7.2 统一按键触发抽象 (Unified Trigger Model)
+* **手柄与键盘统一抽象**：在架构与数据结构层面，手柄按键与键盘快捷键必须统一收敛为通用触发器模型：
+  ```rust
+  #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+  pub enum TriggerKey {
+      Keyboard(String), // 如 "F12", "Ctrl+Shift+S"
+      Gamepad {
+          name: String,       // 如 "Xbox Share", "M1 (Back)"
+          byte_offset: usize, // 报文偏移
+          bit_mask: u8,       // 电平掩码
+      },
+  }
+  ```
+* **录制器设计**：前端提供统一的“设置快捷键”录制入口，后端根据当前捕获到的信号源（RawInput HID 还是键盘钩子）自动多态识别并持久化。
+
+### 7.3 可扩展主题引擎架构 (Extensible Theme Engine)
+* **【严禁布尔锁死】** 严禁使用 `is_dark: bool` 这种狭隘的二元开关设计主题系统！
+* **标识符与设计令牌**：主题必须建模为开放的字符串标识符 `theme: String`（默认内置 `"dark"`, `"light"`, `"system"`，架构上天然预留未来新增 `"cyberpunk"`, `"nord"` 等主题的扩展能力）。
+* **CSS 变量驱动**：前端必须基于 CSS Design Tokens（CSS 变量映射至 `<html data-theme="...">`），新增主题只需声明一组颜色变量，严禁在具体业务组件中使用 `isDark ? 'bg-black' : 'bg-white'` 散落硬编码判断。
+
+---
+
+## 🚫 8. 严苛的红线反模式（AI 必须避开的坑）
 
 1. ❌ **禁止在 `lib.rs` 中堆砌业务**：`lib.rs` 仅做微内核装配，严禁直接在 `lib.rs` 内编写底层业务逻辑与散装 Command。
 2. ❌ **禁止私自创建水平目录**：不要在根目录下建全局 `controllers/`、`services/`、`daos/`，必须按垂直切片收敛在 `modules/<feature>/` 中。
@@ -216,10 +258,11 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 5. ❌ **禁止底层库耦合 Tauri**：`crates/` 目录下的纯底层基础设施库严禁引入 `tauri` 作为依赖，必须保持纯净。
 6. ❌ **禁止子 Crate 私自硬编码依赖版本**：所有子模块必须通过 `xxx.workspace = true` 从父级继承，杜绝依赖分裂与重复编译。
 7. ❌ **禁止在生产代码滥用 `println!`**：生产代码必须走统一的 `tracing` 结构化日志规范。
+8. ❌ **禁止在业务代码中硬编码配置**：存储目录、快捷键、文件模版、主题名必须全部通过 `Config` 驱动。
 
 ---
 
-## 🚀 8. Workspace 演进实施路线图 (AI Execution Recipe)
+## 🚀 9. Workspace 演进实施路线图 (AI Execution Recipe)
 
 当后续用户要求你“将项目演进为 Cargo Workspace 多 Crate 架构”时，AI 必须严格按照以下 4 步无损迁移：
 
@@ -236,4 +279,3 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 4. **Step 4: 装配回 `src-tauri`**
    - 在 `src-tauri/Cargo.toml` 中引入本地依赖：`gameshot-input.workspace = true`；
    - 在 `src-tauri/src/modules/` 下各领域模块中挂载调用，保持 `lib.rs` 极简装配。
-
