@@ -72,6 +72,10 @@ impl InputService {
                                 }),
                             );
                         }
+                        InputEvent::DisplayChanged => {
+                            info!("🖥️ [InputService] 收到系统显示模式变更事件，广播通知前端...");
+                            let _ = app_clone.emit("game-shot://display-changed", ());
+                        }
                     }
                 }
             })

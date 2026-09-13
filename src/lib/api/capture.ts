@@ -23,3 +23,9 @@ export async function onCaptureFinished(
     callback(event.payload);
   });
 }
+
+export async function onDisplayChanged(callback: () => void): Promise<UnlistenFn> {
+  return await listen("game-shot://display-changed", () => {
+    callback();
+  });
+}

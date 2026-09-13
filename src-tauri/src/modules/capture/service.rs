@@ -3,9 +3,9 @@
 use super::model::CaptureFinishedPayload;
 use crate::modules::config::model::{AppConfig, FolderOrganization};
 use gameshot_capture::dxgi::DxgiCapturer;
-use gameshot_capture::encoder::{encode_hdr_avif, encode_sdr_image};
+use gameshot_capture::encoder::{encode_hdr_avif, encode_hdr_jxr, encode_sdr_image};
 use gameshot_capture::feedback::{play_shutter_sound, show_shutter_overlay};
-use gameshot_capture::model::{HdrSaveStrategy, RawCapturedFrame, ScreenColorFormat, SdrFormat};
+use gameshot_capture::model::{HdrFormat, HdrSaveStrategy, RawCapturedFrame, ScreenColorFormat, SdrFormat};
 use gameshot_capture::tonemap::tonemap_f16_to_rgba8;
 use std::fs::{create_dir_all, File};
 use std::io::Write;
@@ -194,6 +194,7 @@ impl CaptureService {
             std::slice::from_raw_parts(frame.data.as_ptr() as *const u16, frame.data.len() / 2)
         };
 
+        let t_tonemap = Instant::now();
         // 色调映射生成 SDR RGBA8 (用于社交预览图与 Toast 缩略图)
         let sdr_rgba = tonemap_f16_to_rgba8(
             frame.width,
@@ -202,23 +203,55 @@ impl CaptureService {
             frame.row_pitch,
             cfg.tonemap_algorithm,
         );
+        info!("🎨 [CaptureService] 色调映射耗时: {:.2}ms (算法={:?})", t_tonemap.elapsed().as_secs_f64() * 1000.0, cfg.tonemap_algorithm);
 
         let thumbnail_b64 = generate_thumbnail_base64(frame.width, frame.height, &sdr_rgba);
 
+        let encode_hdr = || -> Result<(&'static str, Vec<u8>), String> {
+            let t_hdr = Instant::now();
+            match cfg.hdr_format {
+                HdrFormat::Jxr => {
+                    let bytes = encode_hdr_jxr(
+                        frame.width,
+                        frame.height,
+                        f16_slice,
+                        frame.row_pitch,
+                        cfg.quality as f32,
+                    )?;
+                    info!(
+                        "⚡ [CaptureService] WIC JPEG XR (.jxr) 原生 HDR 编码完成: 体积={} KB, 耗时={:.2}ms",
+                        bytes.len() / 1024,
+                        t_hdr.elapsed().as_secs_f64() * 1000.0
+                    );
+                    Ok(("jxr", bytes))
+                }
+                HdrFormat::Avif => {
+                    let bytes = encode_hdr_avif(
+                        frame.width,
+                        frame.height,
+                        f16_slice,
+                        frame.row_pitch,
+                        cfg.quality as f32,
+                    )?;
+                    info!(
+                        "⚡ [CaptureService] 10-bit HDR AVIF (.avif) 编码完成: 体积={} KB, 耗时={:.2}ms",
+                        bytes.len() / 1024,
+                        t_hdr.elapsed().as_secs_f64() * 1000.0
+                    );
+                    Ok(("avif", bytes))
+                }
+            }
+        };
+
         let (primary_path, sdr_preview_path, primary_file_size) = match cfg.hdr_strategy {
             HdrSaveStrategy::DualTrack => {
-                // 1. 保存 10-bit AVIF HDR 原图
-                let avif_bytes = encode_hdr_avif(
-                    frame.width,
-                    frame.height,
-                    f16_slice,
-                    frame.row_pitch,
-                    cfg.quality as f32,
-                )?;
-                let hdr_file_path = target_dir.join(format!("{}.avif", base_filename));
-                save_bytes_to_file(&hdr_file_path, &avif_bytes)?;
+                // 1. 保存 HDR 原图 (根据 hdr_format 自动选用 JXR 或 AVIF)
+                let (hdr_ext, hdr_bytes) = encode_hdr()?;
+                let hdr_file_path = target_dir.join(format!("{}.{}", base_filename, hdr_ext));
+                save_bytes_to_file(&hdr_file_path, &hdr_bytes)?;
 
-                // 2. 保存 AgX SDR 预览图
+                // 2. 保存色调映射 SDR 预览图 (PNG/JPEG/AVIF8)
+                let t_sdr = Instant::now();
                 let sdr_ext = sdr_format_extension(cfg.sdr_format);
                 let sdr_bytes = encode_sdr_image(
                     frame.width,
@@ -227,29 +260,28 @@ impl CaptureService {
                     cfg.sdr_format,
                     cfg.quality,
                 )?;
+                debug!(
+                    "🖼️ [CaptureService] SDR 预览图编码完成: 体积={} KB, 耗时={:.2}ms",
+                    sdr_bytes.len() / 1024,
+                    t_sdr.elapsed().as_secs_f64() * 1000.0
+                );
                 let sdr_path = target_dir.join(format!("{}_SDR.{}", base_filename, sdr_ext));
                 save_bytes_to_file(&sdr_path, &sdr_bytes)?;
 
                 (
                     hdr_file_path.to_string_lossy().to_string(),
                     Some(sdr_path.to_string_lossy().to_string()),
-                    avif_bytes.len(),
+                    hdr_bytes.len(),
                 )
             }
             HdrSaveStrategy::HdrOnly => {
-                let avif_bytes = encode_hdr_avif(
-                    frame.width,
-                    frame.height,
-                    f16_slice,
-                    frame.row_pitch,
-                    cfg.quality as f32,
-                )?;
-                let hdr_file_path = target_dir.join(format!("{}.avif", base_filename));
-                save_bytes_to_file(&hdr_file_path, &avif_bytes)?;
+                let (hdr_ext, hdr_bytes) = encode_hdr()?;
+                let hdr_file_path = target_dir.join(format!("{}.{}", base_filename, hdr_ext));
+                save_bytes_to_file(&hdr_file_path, &hdr_bytes)?;
                 (
                     hdr_file_path.to_string_lossy().to_string(),
                     None,
-                    avif_bytes.len(),
+                    hdr_bytes.len(),
                 )
             }
             HdrSaveStrategy::SdrOnly => {

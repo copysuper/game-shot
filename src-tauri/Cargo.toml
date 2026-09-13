@@ -30,9 +30,12 @@ windows = { version = "0.62", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_LibraryLoader",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_UI_Shell",
+    "Win32_Graphics_Imaging",
+    "Win32_Graphics_Direct2D",
 ] }
 
 # File Paths
@@ -42,7 +45,8 @@ dirs = "6.0"
 gilrs = { version = "0.11", default-features = false, features = ["xinput"] }
 
 # Image & HDR Encoding
-ravif = { version = "0.13", default-features = false }
+rav1e = { version = "0.8", default-features = false, features = ["threading"] }
+ravif = { version = "0.13", default-features = false, features = ["threading"] }
 avif-serialize = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
@@ -85,6 +89,7 @@ serde.workspace = true
 serde_json.workspace = true
 windows.workspace = true
 gilrs.workspace = true
+rav1e.workspace = true
 ravif.workspace = true
 avif-serialize.workspace = true
 image.workspace = true
@@ -100,6 +105,15 @@ gameshot-input.workspace = true
 gameshot-capture.workspace = true
 
 [profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.gameshot-capture]
+opt-level = 3
+
+[profile.dev.package.game-shot]
+opt-level = 2
+
+[profile.dev.package.rav1e]
 opt-level = 3
 
 [profile.release]

@@ -86,6 +86,8 @@ pub enum InputEvent {
         connected: bool,
         device_name: String,
     },
+    /// Windows 系统显示模式 (HDR / 分辨率) 发生变动
+    DisplayChanged,
 }
 
 #[cfg(test)]

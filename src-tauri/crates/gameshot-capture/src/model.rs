@@ -10,6 +10,7 @@ pub enum ScreenColorFormat {
 }
 
 /// 抓屏得到的原始显存映射数据
+#[derive(Clone)]
 pub struct RawCapturedFrame {
     pub width: usize,
     pub height: usize,
@@ -17,6 +18,23 @@ pub struct RawCapturedFrame {
     pub row_pitch: usize,
     /// 映射得到的原始字节缓冲区 (SDR 为 BGRA8，HDR 为 FP16 u16 半精度浮点)
     pub data: Vec<u8>,
+}
+
+/// HDR 原图存储格式
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HdrFormat {
+    /// Windows 原生 JPEG XR (.jxr 极速硬件 SIMD 编码，< 15ms，Windows 11 HDR 原生支持，对标 Game Bar，推荐)
+    #[serde(rename = "Jxr", alias = "JXR")]
+    Jxr,
+    /// 10-bit 真 HDR10 AVIF (现代跨平台 Web 容器)
+    #[serde(rename = "Avif", alias = "AVIF")]
+    Avif,
+}
+
+impl Default for HdrFormat {
+    fn default() -> Self {
+        HdrFormat::Jxr
+    }
 }
 
 /// SDR 图像存储格式
@@ -53,11 +71,26 @@ impl Default for HdrSaveStrategy {
 /// 色调映射算法
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TonemapAlgorithm {
-    /// 现代工业级 AgX (保持纯正色彩，高光平滑滚降不偏色)
+    /// 微软 Windows Game Bar 原生摄影色调映射 (100% 对标系统原生截图，零过曝，深邃暗部与自然高光) - 强烈推荐
+    #[serde(rename = "GameBar", alias = "GAMEBAR")]
+    GameBar,
+    /// 现代 3A 工业级 DICE (Frostbite 寒霜引擎标准，SDR 1:1 无损纸白直通 + 软肩高光保真)
+    #[serde(rename = "Dice", alias = "DICE")]
+    Dice,
+    /// 国际电信联盟广播级 ITU-R BT.2408 MaxRGB
+    #[serde(rename = "Bt2408", alias = "BT2408")]
+    Bt2408,
+    /// 影视级 ACES Filmic (Narkowicz 胶片曲线)
+    #[serde(rename = "Aces", alias = "ACES")]
+    Aces,
+    /// 现代工业级 AgX
+    #[serde(rename = "AgX")]
     AgX,
     /// 经典 Reinhard
+    #[serde(rename = "Reinhard")]
     Reinhard,
     /// 朴素线性截断 (Clamp)
+    #[serde(rename = "Linear")]
     Linear,
 }
 
@@ -75,6 +108,7 @@ pub struct DisplayInfo {
 
 impl Default for TonemapAlgorithm {
     fn default() -> Self {
-        TonemapAlgorithm::AgX
+        TonemapAlgorithm::GameBar
     }
 }
+

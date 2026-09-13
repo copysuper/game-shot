@@ -1,6 +1,6 @@
 //! 系统全局配置数据模型 (零硬编码架构基础)
 
-use gameshot_capture::model::{HdrSaveStrategy, SdrFormat, TonemapAlgorithm};
+use gameshot_capture::model::{HdrFormat, HdrSaveStrategy, SdrFormat, TonemapAlgorithm};
 use gameshot_input::model::TriggerKey;
 use serde::{Deserialize, Serialize};
 
@@ -33,11 +33,14 @@ pub struct AppConfig {
 
     /// SDR 截图文件格式 (PNG, JPEG, AVIF8)
     pub sdr_format: SdrFormat,
+    /// HDR 原图存储格式 (JXR 原生极速对标 Game Bar, AVIF Web 跨平台)
+    #[serde(default)]
+    pub hdr_format: HdrFormat,
     /// JPEG / AVIF 压缩质量 (1 ~ 100)
     pub quality: u8,
     /// HDR 截图留存策略 (双轨保存, 仅 HDR, 仅 SDR)
     pub hdr_strategy: HdrSaveStrategy,
-    /// 色调映射算法 (AgX, Reinhard, Linear)
+    /// 色调映射算法 (Dice, Bt2408, Aces, AgX, Reinhard, Linear)
     pub tonemap_algorithm: TonemapAlgorithm,
 
     /// 是否开启系统快门提示音
@@ -74,9 +77,10 @@ impl Default for AppConfig {
             folder_organization: FolderOrganization::Flat,
             filename_template: "{game}_{date}_{time}{hdr}".to_string(),
             sdr_format: SdrFormat::Png,
+            hdr_format: HdrFormat::Jxr,
             quality: 90,
             hdr_strategy: HdrSaveStrategy::DualTrack,
-            tonemap_algorithm: TonemapAlgorithm::AgX,
+            tonemap_algorithm: TonemapAlgorithm::GameBar,
             feedback_sound: true,
             feedback_sound_volume: 100,
             feedback_osd: true,
@@ -100,9 +104,10 @@ mod tests {
         assert_eq!(config.folder_organization, FolderOrganization::Flat);
         assert_eq!(config.filename_template, "{game}_{date}_{time}{hdr}");
         assert_eq!(config.sdr_format, SdrFormat::Png);
+        assert_eq!(config.hdr_format, HdrFormat::Jxr);
         assert_eq!(config.quality, 90);
         assert_eq!(config.hdr_strategy, HdrSaveStrategy::DualTrack);
-        assert_eq!(config.tonemap_algorithm, TonemapAlgorithm::AgX);
+        assert_eq!(config.tonemap_algorithm, TonemapAlgorithm::GameBar);
         assert!(config.feedback_sound);
         assert!(config.feedback_osd);
         assert_eq!(config.theme, "dark");

@@ -59,7 +59,7 @@
       </div>
       <button
         onclick={onSelectDirectory}
-        class="px-3 py-1.5 rounded-md text-xs font-medium bg-white/5 hover:bg-white/10 text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors shrink-0"
+        class="interactive-chip px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer shrink-0"
       >
         选择路径
       </button>
@@ -72,34 +72,34 @@
     <div class="grid grid-cols-3 gap-2">
       <button
         onclick={() => onChangeOrganization("Flat")}
-        class="flex items-center space-x-2 p-2.5 rounded-lg text-left transition-all border {folderOrganization === 'Flat' ? 'bg-sky-500/10 border-sky-500/40 text-sky-300' : 'bg-white/5 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-white/10'}"
+        class="flex items-center space-x-2 p-2.5 rounded-lg text-left transition-all border cursor-pointer {folderOrganization === 'Flat' ? 'tag-sky font-medium shadow-sm' : 'interactive-chip'}"
       >
-        <Layers size={16} class="shrink-0" />
+        <Layers size={16} class="shrink-0 text-sky-500 dark:text-sky-400" />
         <div>
           <div class="text-xs font-medium">平铺存储 (Flat)</div>
-          <div class="text-[10px] text-[var(--text-muted)]">全部存储在根目录</div>
+          <div class="text-[10px] opacity-75">全部存储在根目录</div>
         </div>
       </button>
 
       <button
         onclick={() => onChangeOrganization("Month")}
-        class="flex items-center space-x-2 p-2.5 rounded-lg text-left transition-all border {folderOrganization === 'Month' ? 'bg-sky-500/10 border-sky-500/40 text-sky-300' : 'bg-white/5 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-white/10'}"
+        class="flex items-center space-x-2 p-2.5 rounded-lg text-left transition-all border cursor-pointer {folderOrganization === 'Month' ? 'tag-sky font-medium shadow-sm' : 'interactive-chip'}"
       >
-        <Calendar size={16} class="shrink-0" />
+        <Calendar size={16} class="shrink-0 text-sky-500 dark:text-sky-400" />
         <div>
           <div class="text-xs font-medium">按月份归档</div>
-          <div class="text-[10px] text-[var(--text-muted)]">创建 YYYY-MM 目录</div>
+          <div class="text-[10px] opacity-75">创建 YYYY-MM 目录</div>
         </div>
       </button>
 
       <button
         onclick={() => onChangeOrganization("Game")}
-        class="flex items-center space-x-2 p-2.5 rounded-lg text-left transition-all border {folderOrganization === 'Game' ? 'bg-sky-500/10 border-sky-500/40 text-sky-300' : 'bg-white/5 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-white/10'}"
+        class="flex items-center space-x-2 p-2.5 rounded-lg text-left transition-all border cursor-pointer {folderOrganization === 'Game' ? 'tag-sky font-medium shadow-sm' : 'interactive-chip'}"
       >
-        <Gamepad size={16} class="shrink-0" />
+        <Gamepad size={16} class="shrink-0 text-sky-500 dark:text-sky-400" />
         <div>
           <div class="text-xs font-medium">按游戏归档</div>
-          <div class="text-[10px] text-[var(--text-muted)]">自动按进程名建文件夹</div>
+          <div class="text-[10px] opacity-75">自动按游戏名建文件夹</div>
         </div>
       </button>
     </div>

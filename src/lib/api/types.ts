@@ -2,8 +2,9 @@
 
 export type FolderOrganization = "Flat" | "Month" | "Game";
 export type SdrFormat = "Png" | "Jpeg" | "Avif8";
+export type HdrFormat = "Jxr" | "Avif";
 export type HdrSaveStrategy = "DualTrack" | "HdrOnly" | "SdrOnly";
-export type TonemapAlgorithm = "AgX" | "Reinhard" | "Linear";
+export type TonemapAlgorithm = "GameBar" | "Dice" | "Bt2408" | "Aces" | "AgX" | "Reinhard" | "Linear";
 
 export type TriggerKey =
   | {
@@ -35,6 +36,7 @@ export interface AppConfig {
   folder_organization: FolderOrganization;
   filename_template: string;
   sdr_format: SdrFormat;
+  hdr_format: HdrFormat;
   quality: number;
   hdr_strategy: HdrSaveStrategy;
   tonemap_algorithm: TonemapAlgorithm;

@@ -8,6 +8,7 @@ description = "DXGI Desktop Duplication, AgX tone mapping, and 10-bit HDR AVIF/S
 
 [dependencies]
 windows.workspace = true
+rav1e.workspace = true
 ravif.workspace = true
 avif-serialize.workspace = true
 image.workspace = true

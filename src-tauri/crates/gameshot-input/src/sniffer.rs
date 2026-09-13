@@ -247,6 +247,28 @@ fn button_sort_priority(name: &str) -> u32 {
     }
 }
 
+fn is_button_in_target(target: &TriggerKey, btn: Button) -> bool {
+    match target {
+        TriggerKey::Gamepad {
+            buttons,
+            name,
+            byte_offset,
+            bit_mask,
+        } => {
+            if !buttons.is_empty() {
+                buttons.iter().any(|b_name| str_to_button(b_name) == Some(btn))
+            } else if *byte_offset == 12 && *bit_mask == 0x08 {
+                false
+            } else if let Some(target_btn) = str_to_button(name) {
+                target_btn == btn
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
 fn run_gilrs_loop(is_running: Arc<AtomicBool>, ctx: Arc<GlobalContext>) {
     let mut gilrs = match Gilrs::new() {
         Ok(g) => g,
@@ -261,6 +283,8 @@ fn run_gilrs_loop(is_running: Arc<AtomicBool>, ctx: Arc<GlobalContext>) {
     let mut held_buttons: HashSet<Button> = HashSet::new();
     let mut recording_set: HashSet<Button> = HashSet::new();
     let mut recording_last_press: Option<Instant> = None;
+    let mut recording_all_released_time: Option<Instant> = None;
+    let mut combo_fired = false;
 
     while is_running.load(Ordering::SeqCst) {
         let mut had_event = false;
@@ -275,18 +299,39 @@ fn run_gilrs_loop(is_running: Arc<AtomicBool>, ctx: Arc<GlobalContext>) {
                         if let Some(_) = button_to_str(btn) {
                             recording_set.insert(btn);
                             recording_last_press = Some(Instant::now());
+                            recording_all_released_time = None;
                             debug!("🎮 [GilrsWorker] 录制中捕获手柄按键: {:?} (当前集合: {:?})", btn, recording_set);
                         }
                     } else {
-                        check_gamepad_trigger(&ctx, &held_buttons);
+                        check_gamepad_trigger(&ctx, &held_buttons, btn, &mut combo_fired);
                     }
                 }
                 EventType::ButtonReleased(btn, _) => {
                     held_buttons.remove(&btn);
 
-                    // 录制模式下：一旦有按键松开，说明用户已完成一组按键输入，立即进行防抖结算
+                    let target = { ctx.target_trigger.read().unwrap().clone() };
+                    if is_button_in_target(&target, btn) {
+                        combo_fired = false;
+                    }
+
                     if ctx.is_recording.load(Ordering::SeqCst) && !recording_set.is_empty() {
-                        finalize_gamepad_recording(&ctx, &mut recording_set, &mut recording_last_press);
+                        if held_buttons.is_empty() {
+                            // 所有按键均已松开，标记松开起始时刻，启动 300ms 宽容度结算防抖
+                            recording_all_released_time = Some(Instant::now());
+                        }
+                    }
+                }
+                EventType::ButtonChanged(btn, val, _) => {
+                    // 应对模拟扳机键 (LT/RT) 极低开度回弹
+                    if val < 0.2 && held_buttons.contains(&btn) {
+                        held_buttons.remove(&btn);
+                        let target = { ctx.target_trigger.read().unwrap().clone() };
+                        if is_button_in_target(&target, btn) {
+                            combo_fired = false;
+                        }
+                        if ctx.is_recording.load(Ordering::SeqCst) && !recording_set.is_empty() && held_buttons.is_empty() {
+                            recording_all_released_time = Some(Instant::now());
+                        }
                     }
                 }
                 EventType::Connected => {
@@ -299,6 +344,8 @@ fn run_gilrs_loop(is_running: Arc<AtomicBool>, ctx: Arc<GlobalContext>) {
                 }
                 EventType::Disconnected => {
                     info!("🎮 [GilrsWorker] 手柄设备已断开连接");
+                    held_buttons.clear();
+                    combo_fired = false;
                     let _ = ctx.sender.send(InputEvent::DeviceStatusChanged {
                         connected: false,
                         device_name: "未连接手柄".to_string(),
@@ -308,16 +355,34 @@ fn run_gilrs_loop(is_running: Arc<AtomicBool>, ctx: Arc<GlobalContext>) {
             }
         }
 
-        // 录制防抖超时结算：当按住多个按键保持 300ms 且未继续新增按键时自动完成结算
+        // 录制结算逻辑：
+        // 1. 所有按键释放且保持空闲 300ms，完成录制（最贴合人类组合键操作）
+        // 2. 或按住不放超过 800ms，自动完成录制
         if ctx.is_recording.load(Ordering::SeqCst) {
-            if let Some(last_t) = recording_last_press {
-                if last_t.elapsed() > Duration::from_millis(300) && !recording_set.is_empty() {
-                    finalize_gamepad_recording(&ctx, &mut recording_set, &mut recording_last_press);
-                }
+            let should_finalize_released = if let Some(rel_t) = recording_all_released_time {
+                rel_t.elapsed() > Duration::from_millis(300) && !recording_set.is_empty()
+            } else {
+                false
+            };
+
+            let should_finalize_held = if let Some(last_t) = recording_last_press {
+                last_t.elapsed() > Duration::from_millis(800) && !recording_set.is_empty()
+            } else {
+                false
+            };
+
+            if should_finalize_released || should_finalize_held {
+                finalize_gamepad_recording(
+                    &ctx,
+                    &mut recording_set,
+                    &mut recording_last_press,
+                    &mut recording_all_released_time,
+                );
             }
         } else if !recording_set.is_empty() {
             recording_set.clear();
             recording_last_press = None;
+            recording_all_released_time = None;
         }
 
         if !had_event {
@@ -330,6 +395,7 @@ fn finalize_gamepad_recording(
     ctx: &GlobalContext,
     recording_set: &mut HashSet<Button>,
     recording_last_press: &mut Option<Instant>,
+    recording_all_released_time: &mut Option<Instant>,
 ) {
     if recording_set.is_empty() {
         return;
@@ -338,6 +404,7 @@ fn finalize_gamepad_recording(
     let mut names: Vec<&'static str> = recording_set.iter().filter_map(|b| button_to_str(*b)).collect();
     recording_set.clear();
     *recording_last_press = None;
+    *recording_all_released_time = None;
 
     if names.is_empty() {
         return;
@@ -359,8 +426,19 @@ fn finalize_gamepad_recording(
     let _ = ctx.sender.send(InputEvent::KeyRecorded(trigger));
 }
 
-fn check_gamepad_trigger(ctx: &GlobalContext, held_buttons: &HashSet<Button>) {
+fn check_gamepad_trigger(
+    ctx: &GlobalContext,
+    held_buttons: &HashSet<Button>,
+    just_pressed: Button,
+    combo_fired: &mut bool,
+) {
     let target = { ctx.target_trigger.read().unwrap().clone() };
+
+    // 核心安全校验 1: 当前刚按下的按键必须属于目标快捷键集合，否则绝不触发！
+    if !is_button_in_target(&target, just_pressed) {
+        return;
+    }
+
     if let TriggerKey::Gamepad {
         ref buttons,
         ref name,
@@ -385,7 +463,8 @@ fn check_gamepad_trigger(ctx: &GlobalContext, held_buttons: &HashSet<Button>) {
             false
         };
 
-        if matched {
+        // 核心安全校验 2: 目标集合全部满足，且当前轮次尚未触发过 (单次上升沿触发)
+        if matched && !*combo_fired {
             let now = Instant::now();
             let mut last_trig = ctx.last_trigger_time.lock().unwrap();
             let can_trig = last_trig
@@ -394,7 +473,8 @@ fn check_gamepad_trigger(ctx: &GlobalContext, held_buttons: &HashSet<Button>) {
 
             if can_trig {
                 *last_trig = Some(now);
-                info!("⚡ [GilrsWorker] 命中手柄联动截图键: {:?}", target);
+                *combo_fired = true;
+                info!("⚡ [GilrsWorker] 命中手柄截图按键 (上升沿触发): {:?}", target);
                 let _ = ctx.sender.send(InputEvent::TriggerFired(target));
             }
         }
@@ -605,6 +685,15 @@ unsafe extern "system" fn raw_input_wnd_proc(
                 }
             }
             LRESULT(0)
+        }
+        0x007E => {
+            // WM_DISPLAYCHANGE: 系统显示器模式/HDR/分辨率发生变动
+            info!("🖥️ [InputSniffer] 监听到系统显示器状态变动事件 (WM_DISPLAYCHANGE)");
+            let ctx_opt = { GLOBAL_CTX.lock().unwrap().clone() };
+            if let Some(ctx) = ctx_opt {
+                let _ = ctx.sender.send(InputEvent::DisplayChanged);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_CLOSE => {
             let _ = DestroyWindow(hwnd);
@@ -894,6 +983,22 @@ mod tests {
         assert_eq!(str_to_button("RT"), Some(Button::RightTrigger2));
         assert_eq!(str_to_button("A"), Some(Button::South));
         assert_eq!(str_to_button("B"), Some(Button::East));
+    }
+
+    #[test]
+    fn test_is_button_in_target() {
+        // 单键配置：仅 A
+        let single_target = TriggerKey::gamepad_combo("A", vec!["A"]);
+        assert!(is_button_in_target(&single_target, Button::South)); // 按下 A
+        assert!(!is_button_in_target(&single_target, Button::East));  // 按下 B -> 拒绝
+        assert!(!is_button_in_target(&single_target, Button::North)); // 按下 Y -> 拒绝
+        assert!(!is_button_in_target(&single_target, Button::LeftTrigger)); // 按下 LB -> 拒绝
+
+        // 组合键配置：LB + RB
+        let combo_target = TriggerKey::gamepad_combo("LB+RB", vec!["LB", "RB"]);
+        assert!(is_button_in_target(&combo_target, Button::LeftTrigger));  // LB -> 属于目标
+        assert!(is_button_in_target(&combo_target, Button::RightTrigger)); // RB -> 属于目标
+        assert!(!is_button_in_target(&combo_target, Button::South));        // A -> 绝不触发
     }
 }
 

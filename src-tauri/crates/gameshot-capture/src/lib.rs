@@ -16,7 +16,10 @@ pub mod model;
 pub mod tonemap;
 
 pub use dxgi::{capture_via_gdi, probe_display_info, DxgiCapturer};
-pub use encoder::{encode_hdr_avif, encode_sdr_image};
+pub use encoder::{encode_hdr_avif, encode_hdr_jxr, encode_sdr_image};
 pub use feedback::{play_shutter_sound, show_shutter_overlay};
-pub use model::{DisplayInfo, HdrSaveStrategy, RawCapturedFrame, ScreenColorFormat, SdrFormat, TonemapAlgorithm};
+pub use model::{
+    DisplayInfo, HdrFormat, HdrSaveStrategy, RawCapturedFrame, ScreenColorFormat, SdrFormat,
+    TonemapAlgorithm,
+};
 pub use tonemap::{half_to_f32, swizzle_bgra_to_rgba, tonemap_pixel};

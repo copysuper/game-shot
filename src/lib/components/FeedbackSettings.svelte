@@ -106,7 +106,7 @@
             {#each [40, 80, 120] as dur}
               <button
                 onclick={() => onChangeOsdDuration(dur)}
-                class="px-1.5 py-0.5 rounded text-[10px] transition-colors {feedbackOsdDurationMs === dur ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-white/5 text-[var(--text-muted)] hover:bg-white/10'}"
+                class="px-1.5 py-0.5 rounded text-[10px] transition-colors {feedbackOsdDurationMs === dur ? 'tag-emerald font-semibold' : 'interactive-chip'}"
               >
                 {dur}ms
               </button>
@@ -117,53 +117,92 @@
     </div>
   </div>
 
-  <!-- 系统常驻与自启开关 -->
-  <div class="grid grid-cols-3 gap-2 pt-1 border-t border-[var(--border-subtle)]">
-    <label class="flex items-center space-x-2 p-2 rounded-md bg-white/5 border border-[var(--border-subtle)] cursor-pointer hover:bg-white/10 transition-colors">
-      <input
-        type="checkbox"
-        checked={closeToTray}
-        onchange={(e) => onToggleCloseToTray((e.target as HTMLInputElement).checked)}
-        class="accent-sky-500 w-3.5 h-3.5"
-      />
-      <div class="text-[11px] text-[var(--text-primary)]">关窗常驻系统托盘</div>
-    </label>
+  <!-- 窗口关闭行为选项 (解决需求: 关闭是最小化还是关闭软件) -->
+  <div class="p-3 rounded-lg bg-[var(--input-bg)] border border-[var(--border-subtle)] space-y-2.5">
+    <div class="space-y-0.5">
+      <div class="flex items-center space-x-1.5 text-xs font-medium text-[var(--text-primary)]">
+        <Minimize2 size={14} class="text-sky-500 dark:text-sky-400" />
+        <span>点击窗口右上角关闭 (×) 时的操作</span>
+      </div>
+      <p class="text-[11px] text-[var(--text-secondary)]">
+        设置点击主界面右上角 × 关闭按钮时，是隐藏托盘常驻后台还是彻底退出软件。
+      </p>
+    </div>
 
-    <label class="flex items-center space-x-2 p-2 rounded-md bg-white/5 border border-[var(--border-subtle)] cursor-pointer hover:bg-white/10 transition-colors">
+    <div class="grid grid-cols-2 gap-2.5 pt-0.5">
+      <button
+        type="button"
+        onclick={() => onToggleCloseToTray(true)}
+        class="flex items-center justify-between p-2.5 rounded-lg border text-left transition-all cursor-pointer {closeToTray ? 'bg-sky-500/15 border-sky-500/50 text-[var(--text-primary)] font-medium shadow-sm' : 'interactive-chip'}"
+      >
+        <div class="space-y-0.5">
+          <div class="text-xs font-semibold">最小化到系统托盘</div>
+          <div class="text-[10px] text-[var(--text-muted)]">隐藏主窗口并在后台运行，快捷键持续生效</div>
+        </div>
+        {#if closeToTray}
+          <span class="w-2.5 h-2.5 rounded-full bg-sky-500 dark:bg-sky-400 shrink-0 ml-2"></span>
+        {/if}
+      </button>
+
+      <button
+        type="button"
+        onclick={() => onToggleCloseToTray(false)}
+        class="flex items-center justify-between p-2.5 rounded-lg border text-left transition-all cursor-pointer {!closeToTray ? 'bg-red-500/15 border-red-500/50 text-[var(--text-primary)] font-medium shadow-sm' : 'interactive-chip'}"
+      >
+        <div class="space-y-0.5">
+          <div class="text-xs font-semibold">直接退出软件</div>
+          <div class="text-[10px] text-[var(--text-muted)]">彻底终止应用程序进程并释放系统资源</div>
+        </div>
+        {#if !closeToTray}
+          <span class="w-2.5 h-2.5 rounded-full bg-red-500 dark:bg-red-400 shrink-0 ml-2"></span>
+        {/if}
+      </button>
+    </div>
+  </div>
+
+  <!-- 开机自启设置 -->
+  <div class="grid grid-cols-2 gap-2 pt-1 border-t border-[var(--border-subtle)]">
+    <label class="flex items-center space-x-2.5 p-2.5 rounded-lg interactive-chip cursor-pointer">
       <input
         type="checkbox"
         checked={autostart}
         onchange={(e) => onToggleAutostart((e.target as HTMLInputElement).checked)}
         class="accent-sky-500 w-3.5 h-3.5"
       />
-      <div class="text-[11px] text-[var(--text-primary)]">开机自动启动</div>
+      <div>
+        <div class="text-xs text-[var(--text-primary)] font-medium">开机自动启动</div>
+        <div class="text-[10px] text-[var(--text-muted)]">登录 Windows 时自动运行 GameShot</div>
+      </div>
     </label>
 
-    <label class="flex items-center space-x-2 p-2 rounded-md bg-white/5 border border-[var(--border-subtle)] cursor-pointer hover:bg-white/10 transition-colors {autostart ? '' : 'opacity-40 pointer-events-none'}">
+    <label class="flex items-center space-x-2.5 p-2.5 rounded-lg interactive-chip cursor-pointer {autostart ? '' : 'opacity-40 pointer-events-none'}">
       <input
         type="checkbox"
         checked={silentAutostart}
         onchange={(e) => onToggleSilentAutostart((e.target as HTMLInputElement).checked)}
         class="accent-sky-500 w-3.5 h-3.5"
       />
-      <div class="text-[11px] text-[var(--text-primary)]">自启时静默常驻</div>
+      <div>
+        <div class="text-xs text-[var(--text-primary)] font-medium">自启时静默常驻</div>
+        <div class="text-[10px] text-[var(--text-muted)]">开机自启时不弹窗，直接托盘待命</div>
+      </div>
     </label>
   </div>
 
-  <!-- Windows Game Bar 优雅共存引导卡片 -->
-  <div class="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
+  <!-- Windows Game Bar 和谐共存引导卡片 -->
+  <div class="p-3 rounded-lg tag-emerald flex items-center justify-between">
     <div class="flex items-start space-x-2.5">
-      <ShieldAlert size={16} class="text-emerald-400 shrink-0 mt-0.5" />
+      <ShieldAlert size={16} class="text-emerald-500 dark:text-emerald-400 shrink-0 mt-0.5" />
       <div>
-        <div class="text-xs font-semibold text-emerald-300">与 Windows Game Bar 和谐共存建议</div>
-        <div class="text-[11px] text-emerald-200/80 mt-0.5">
+        <div class="text-xs font-semibold">与 Windows Game Bar 和谐共存建议</div>
+        <div class="text-[11px] opacity-85 mt-0.5">
           建议在 Windows 设置中关闭系统自带的 Xbox DVR 截图（避免双重触发及系统低清压缩图干扰）。
         </div>
       </div>
     </div>
     <button
       onclick={onOpenGameBar}
-      class="flex items-center space-x-1 px-3 py-1.5 rounded-md text-xs font-medium bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/40 transition-colors shrink-0 ml-3"
+      class="flex items-center space-x-1 px-3 py-1.5 rounded-md text-xs font-medium interactive-chip shrink-0 ml-3 cursor-pointer"
     >
       <span>一键打开设置</span>
       <ExternalLink size={12} />

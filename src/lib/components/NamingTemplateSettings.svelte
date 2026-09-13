@@ -60,7 +60,7 @@
       </div>
       <button
         onclick={() => onChangeTemplate("{game}_{date}_{time}{hdr}")}
-        class="px-2.5 py-1.5 rounded-md text-xs font-medium bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors shrink-0"
+        class="interactive-chip px-2.5 py-1.5 rounded-md text-xs font-medium cursor-pointer shrink-0"
       >
         恢复默认
       </button>
@@ -78,9 +78,9 @@
         <button
           onclick={() => insertToken(item.token)}
           title="{item.desc}"
-          class="flex items-center space-x-1 px-2 py-0.8 rounded text-[11px] font-mono bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-sky-300 border border-[var(--border-subtle)] transition-colors"
+          class="interactive-chip flex items-center space-x-1 px-2 py-1 rounded text-[11px] font-mono cursor-pointer"
         >
-          <span class="text-sky-400 font-medium">{item.token}</span>
+          <span class="text-sky-500 dark:text-sky-400 font-medium">{item.token}</span>
           <span class="text-[10px] text-[var(--text-muted)]">({item.label})</span>
         </button>
       {/each}
@@ -88,9 +88,9 @@
   </div>
 
   <!-- 实时预览条 -->
-  <div class="p-2.5 rounded-md bg-sky-500/10 border border-sky-500/20 flex items-center justify-between text-xs">
-    <div class="flex items-center space-x-2 text-sky-400 font-medium">
-      <Sparkles size={13} />
+  <div class="p-2.5 rounded-md tag-sky flex items-center justify-between text-xs">
+    <div class="flex items-center space-x-2 font-medium">
+      <Sparkles size={13} class="text-sky-500 dark:text-sky-400" />
       <span>实时预览生成示例:</span>
     </div>
     <div class="font-mono text-sky-300 select-text">

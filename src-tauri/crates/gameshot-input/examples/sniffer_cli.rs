@@ -61,6 +61,9 @@ fn main() {
                 InputEvent::DeviceStatusChanged { connected, device_name } => {
                     info!("🔌 [CLI] 设备状态变动: 设备={}, 已连接={}", device_name, connected);
                 }
+                InputEvent::DisplayChanged => {
+                    info!("🖥️ [CLI] 收到系统显示模式变更事件 (WM_DISPLAYCHANGE)");
+                }
             }
         }
     }

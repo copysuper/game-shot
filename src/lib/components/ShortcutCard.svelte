@@ -83,18 +83,18 @@
   <!-- 按键显示状态卡片 -->
   <div class="mt-4 p-4 rounded-lg bg-[var(--input-bg)] border border-[var(--border-subtle)] flex items-center justify-between">
     {#if isRecording}
-      <div class="flex items-center space-x-3 w-full animate-pulse text-sky-400">
+      <div class="flex items-center space-x-3 w-full animate-pulse text-sky-500 dark:text-sky-400">
         <div class="p-2 rounded-md bg-sky-500/20 border border-sky-500/40">
           <Radio size={20} class="animate-spin" />
         </div>
         <div>
-          <div class="font-medium text-sm">正在等待信号...</div>
-          <div class="text-xs text-sky-300/80 mt-0.5">请按下手柄按键/联动组合（如 LB+RB、Share）或键盘按键（如 F12、Ctrl+Shift+S）</div>
+          <div class="font-medium text-sm text-[var(--text-primary)]">正在等待手柄或键盘信号...</div>
+          <div class="text-xs text-[var(--text-secondary)] mt-0.5">请按下手柄按键/联动组合（如按住 LB+RB 松开、Share 键）或键盘按键（如 F12、Ctrl+Shift+S）</div>
         </div>
       </div>
     {:else}
       <div class="flex items-center space-x-3">
-        <div class="p-2 rounded-md {displayInfo.isGamepad ? 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'}">
+        <div class="p-2 rounded-md {displayInfo.isGamepad ? 'bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30' : 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'}">
           {#if displayInfo.isGamepad}
             <Gamepad2 size={20} />
           {:else}
@@ -104,7 +104,7 @@
         <div>
           <div class="flex items-center space-x-2">
             <span class="font-bold text-base text-[var(--text-primary)]">{displayInfo.name}</span>
-            <span class="text-[10px] px-1.5 py-0.2 rounded font-medium {displayInfo.isGamepad ? 'bg-indigo-500/20 text-indigo-300' : 'bg-emerald-500/20 text-emerald-300'}">
+            <span class="text-[10px] px-1.5 py-0.5 rounded font-medium {displayInfo.isGamepad ? 'tag-purple' : 'tag-emerald'}">
               {displayInfo.isGamepad ? '手柄按键/联动' : '键盘热键'}
             </span>
           </div>
@@ -116,26 +116,26 @@
         <span class="text-[10px] text-[var(--text-muted)] mr-1">快捷预设:</span>
         <button
           onclick={() => onSetPreset({ type: 'Gamepad', value: { name: 'LB + RB', byte_offset: 0, bit_mask: 0, buttons: ['LB', 'RB'] } })}
-          class="px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors text-[11px] cursor-pointer"
+          class="interactive-chip px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer"
           title="手柄双肩键同时按压联动截屏"
         >
           LB + RB
         </button>
         <button
           onclick={() => onSetPreset({ type: 'Gamepad', value: { name: 'Xbox Share', byte_offset: 12, bit_mask: 0x08, buttons: [] } })}
-          class="px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors text-[11px] cursor-pointer"
+          class="interactive-chip px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer"
         >
           Xbox Share
         </button>
         <button
           onclick={() => onSetPreset({ type: 'Keyboard', value: 'F12' })}
-          class="px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors text-[11px] cursor-pointer"
+          class="interactive-chip px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer"
         >
           F12
         </button>
         <button
           onclick={() => onSetPreset({ type: 'Keyboard', value: 'PrintScreen' })}
-          class="px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors text-[11px] cursor-pointer"
+          class="interactive-chip px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer"
         >
           PrintScreen
         </button>

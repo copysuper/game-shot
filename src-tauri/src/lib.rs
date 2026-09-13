@@ -182,6 +182,9 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                     info!("📥 [GameShot] 拦截窗口关闭事件，已隐藏至系统托盘");
+                } else {
+                    info!("🚪 [GameShot] 用户触发窗口关闭 (配置为关闭软件)，正在退出应用程序...");
+                    window.app_handle().exit(0);
                 }
             }
         })

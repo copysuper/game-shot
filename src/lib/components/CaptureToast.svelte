@@ -61,21 +61,21 @@
         <span>·</span>
         <span>{(payload.file_size / 1024).toFixed(0)} KB</span>
         {#if payload.is_hdr}
-          <span class="px-1 rounded bg-amber-500/20 text-amber-300 font-mono">HDR</span>
+          <span class="px-1.5 py-0.2 rounded tag-amber font-mono font-semibold">HDR</span>
         {/if}
       </div>
 
       <div class="flex items-center space-x-2 pt-1">
         <button
           onclick={openImage}
-          class="flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-medium bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 transition-colors"
+          class="flex items-center space-x-1 px-2.5 py-0.5 rounded text-[11px] font-medium tag-sky cursor-pointer"
         >
           <ExternalLink size={11} />
           <span>打开预览</span>
         </button>
         <button
           onclick={openFolder}
-          class="flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-medium bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] border border-[var(--border-subtle)] transition-colors"
+          class="flex items-center space-x-1 px-2.5 py-0.5 rounded text-[11px] font-medium interactive-chip cursor-pointer"
         >
           <FolderOpen size={11} />
           <span>所在文件夹</span>

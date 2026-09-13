@@ -275,7 +275,7 @@
 
 <div class="flex flex-col h-screen overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">
   <!-- 自定义现代化标题栏 -->
-  <TitleBar currentTheme={config?.theme ?? 'dark'} onThemeChange={handleThemeChange} />
+  <TitleBar currentTheme={config?.theme ?? 'dark'} closeToTray={config?.close_to_tray ?? true} onThemeChange={handleThemeChange} />
 
   <!-- 主应用体 (带亚克力毛玻璃质感) -->
   <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -298,18 +298,18 @@
 
         <button
           onclick={() => openCaptureFolder()}
-          class="flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors cursor-pointer"
+          class="flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-medium interactive-chip cursor-pointer"
         >
-          <FolderOpen size={14} class="text-sky-400" />
+          <FolderOpen size={14} class="text-sky-500 dark:text-sky-400" />
           <span>打开截图文件夹</span>
         </button>
 
         <button
           onclick={() => openLogFolder()}
-          class="flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors cursor-pointer"
+          class="flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-medium interactive-chip cursor-pointer"
           title="在资源管理器中定位运行日志文件 (gameshot.log)"
         >
-          <FileText size={14} class="text-amber-400" />
+          <FileText size={14} class="text-amber-500 dark:text-amber-400" />
           <span>查看运行日志</span>
         </button>
       </div>
@@ -317,12 +317,12 @@
       <!-- 设备状态指示与运行状态 -->
       <div class="flex items-center space-x-4 text-xs">
         <div class="flex items-center space-x-1.5 text-[var(--text-secondary)]">
-          <Gamepad2 size={15} class="text-indigo-400" />
+          <Gamepad2 size={15} class="text-indigo-500 dark:text-indigo-400" />
           <span class="text-[11px] font-mono">RawInput HID</span>
           <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
         </div>
 
-        <div class="h-3.5 w-px bg-white/10"></div>
+        <div class="h-3.5 w-px bg-[var(--border-subtle)]"></div>
 
         <div class="flex items-center space-x-1.5 text-[11px] text-[var(--text-muted)] font-mono">
           <CheckCircle2 size={13} class="text-emerald-400" />
@@ -367,11 +367,15 @@
         <!-- 4. 格式与画质偏好 (Quality & HDR Strategy) -->
         <QualitySettings
           sdrFormat={config.sdr_format}
+          hdrFormat={config.hdr_format}
           quality={config.quality}
           hdrStrategy={config.hdr_strategy}
           tonemapAlgorithm={config.tonemap_algorithm}
           onChangeSdrFormat={(fmt) => {
             if (config) persistConfig({ ...config, sdr_format: fmt });
+          }}
+          onChangeHdrFormat={(fmt) => {
+            if (config) persistConfig({ ...config, hdr_format: fmt });
           }}
           onChangeQuality={(q) => {
             if (config) persistConfig({ ...config, quality: q });
