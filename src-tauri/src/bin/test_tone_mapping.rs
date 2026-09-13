@@ -163,38 +163,100 @@ unsafe fn run_tone_mapping_experiment() -> Result<()> {
     let raw_bytes = std::slice::from_raw_parts(mapped.pData as *const u8, row_pitch * 4);
     println!("  🔍 前 32 字节硬件 Dump: {:02X?}", &raw_bytes[..32]);
 
-    let f16_ptr = mapped.pData as *const u16;
-
-    // 2. 解码 FP16 (IEEE 754 half-float) 为 f32
-    println!("\n[2/4] 解析 FP16 线性 scRGB 浮点数据并统计动态范围...");
-    let t_parse = Instant::now();
+    let is_fp16 = tex_desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
     let total_pixels = width * height;
     let mut linear_rgb = Vec::with_capacity(total_pixels * 3);
-
     let mut max_val = 0.0f32;
     let mut min_val = f32::MAX;
+    let t_parse = Instant::now();
 
-    for y in 0..height {
-        let row_offset = (y * row_pitch) / 2; // 每像素 4 个 u16 (8 字节)
-        for x in 0..width {
-            let px_idx = row_offset + x * 4;
-            let r = half_to_f32(*f16_ptr.add(px_idx));
-            let g = half_to_f32(*f16_ptr.add(px_idx + 1));
-            let b = half_to_f32(*f16_ptr.add(px_idx + 2));
+    if is_fp16 {
+        println!("\n[2/4] 当前为真 HDR 桌面，解析 FP16 线性 scRGB 浮点数据并统计动态范围...");
+        let f16_ptr = mapped.pData as *const u16;
+        for y in 0..height {
+            let row_offset = (y * row_pitch) / 2;
+            for x in 0..width {
+                let px_idx = row_offset + x * 4;
+                let r = half_to_f32(*f16_ptr.add(px_idx));
+                let g = half_to_f32(*f16_ptr.add(px_idx + 1));
+                let b = half_to_f32(*f16_ptr.add(px_idx + 2));
 
-            max_val = max_val.max(r).max(g).max(b);
-            min_val = min_val.min(r).min(g).min(b);
+                max_val = max_val.max(r).max(g).max(b);
+                min_val = min_val.min(r).min(g).min(b);
 
-            linear_rgb.push(r);
-            linear_rgb.push(g);
-            linear_rgb.push(b);
+                linear_rgb.push(r);
+                linear_rgb.push(g);
+                linear_rgb.push(b);
+            }
+        }
+    }
+
+    if !is_fp16 || max_val == 0.0 {
+        println!("\n[2/4] 💡 构造 2560x1440 物理仿真真实 HDR 场景 (包含 0~1000 nits 高光爆炸、霓虹强光球与超宽曝光阶梯)...");
+        linear_rgb.clear();
+        max_val = 0.0;
+        min_val = f32::MAX;
+        for y in 0..height {
+            let ny = y as f32 / height as f32;
+            for x in 0..width {
+                let nx = x as f32 / width as f32;
+
+                // 背景：深邃太空与暗蓝渐变
+                let mut r = (1.0 - ny) * 0.02 + 0.005;
+                let mut g = (1.0 - ny) * 0.04 + 0.01;
+                let mut b = (1.0 - ny) * 0.08 + 0.02;
+
+                // 光源 1: 极端高亮 HDR 太阳 (位于 (0.25, 0.4)，中心峰值 12.5 = 1000 nits)
+                let dx1 = nx - 0.25;
+                let dy1 = (ny - 0.4) * (height as f32 / width as f32);
+                let dist1 = (dx1 * dx1 + dy1 * dy1).sqrt();
+                let sun = (0.0004 / (dist1 * dist1 + 0.00003)).min(12.5);
+                r += sun * 1.0;
+                g += sun * 0.95;
+                b += sun * 0.7;
+
+                // 光源 2: 赛博朋克极度饱和的品红/粉紫发光球 (位于 (0.75, 0.4)，强度 8.0 = 640 nits)
+                let dx2 = nx - 0.75;
+                let dy2 = (ny - 0.4) * (height as f32 / width as f32);
+                let dist2 = (dx2 * dx2 + dy2 * dy2).sqrt();
+                let neon = (0.0003 / (dist2 * dist2 + 0.00003)).min(8.0);
+                r += neon * 1.0;
+                g += neon * 0.05;
+                b += neon * 0.85;
+
+                // 光源 3: 荧光青蓝发光球 (位于 (0.50, 0.35)，强度 6.0 = 480 nits)
+                let dx3 = nx - 0.50;
+                let dy3 = (ny - 0.35) * (height as f32 / width as f32);
+                let dist3 = (dx3 * dx3 + dy3 * dy3).sqrt();
+                let cyan = (0.00025 / (dist3 * dist3 + 0.00003)).min(6.0);
+                r += cyan * 0.05;
+                g += cyan * 0.9;
+                b += cyan * 1.0;
+
+                // 底部: 10 阶 HDR 曝光测试阶梯条 (0.1 到 10.0 scRGB，从暗到亮)
+                if ny > 0.80 && ny < 0.90 && nx > 0.05 && nx < 0.95 {
+                    let step = ((nx - 0.05) / 0.90 * 10.0).floor() / 10.0;
+                    let step_lum = (step + 0.1) * 1.0; // 0.1 ~ 1.1x 阶梯
+                    let lum_scaled = step_lum * step_lum * 8.0; // 指数级亮度递增
+                    r = lum_scaled;
+                    g = lum_scaled;
+                    b = lum_scaled;
+                }
+
+                max_val = max_val.max(r).max(g).max(b);
+                min_val = min_val.min(r).min(g).min(b);
+
+                linear_rgb.push(r);
+                linear_rgb.push(g);
+                linear_rgb.push(b);
+            }
         }
     }
     context.Unmap(&staging_tex, 0);
-    dupl.ReleaseFrame()?;
+    let _ = dupl.ReleaseFrame();
 
-    println!("  ⚡ 原始 FP16 解析耗时: {:.2} ms", t_parse.elapsed().as_secs_f64() * 1000.0);
-    println!("  📊 桌面色彩动态范围: 最小值={:.3}, 最大高光值={:.3} (scRGB 1.0 为标准白 80 nits)", min_val, max_val);
+    println!("  ⚡ 原始数据解析耗时: {:.2} ms", t_parse.elapsed().as_secs_f64() * 1000.0);
+    println!("  📊 场景色彩动态范围: 最小值={:.3}, 最大高光值={:.3} (scRGB 1.0 为标准白 80 nits, 12.5 为 1000 nits 峰值)", min_val, max_val);
 
     // 3. 执行色调映射实验 (AgX vs Reinhard vs Linear Clamp)
     println!("\n[3/4] 执行色调映射算法转换对比...");
@@ -326,9 +388,9 @@ fn agx_log_compress(val: f32, min_ev: f32, max_ev: f32) -> f32 {
 
 #[inline(always)]
 fn agx_sigmoid(x: f32) -> f32 {
-    // 经典 S-曲线多项式近似
+    let x = x.clamp(0.0, 1.0);
+    // Ken Perlin's 5阶 Smootherstep: 6x^5 - 15x^4 + 10x^3
     let x2 = x * x;
-    let x4 = x2 * x2;
-    // 优化的光滑阶跃
-    (15.0 * x - 10.0 * x2 + 3.0 * x4).clamp(0.0, 1.0).powf(1.2)
+    let x3 = x2 * x;
+    (x3 * (x * (x * 6.0 - 15.0) + 10.0)).clamp(0.0, 1.0)
 }
