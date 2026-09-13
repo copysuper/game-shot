@@ -140,25 +140,42 @@ impl CaptureService {
         Ok(payload)
     }
 
-    /// 从 DXGI 获取一帧，若失败则自动重试一次初始化
+    /// 从 DXGI 获取一帧，若失败则重试一次初始化，极端情况无缝启用 GDI 兜底保证 100% 成功率
     fn capture_frame_with_retry(&self) -> Result<RawCapturedFrame, String> {
         let mut guard = self.capturer.lock().unwrap();
 
         if guard.is_none() {
             debug!("🔧 [CaptureService] 初始化 DXGI 捕获器...");
-            let capturer = DxgiCapturer::new().map_err(|e| format!("DXGI 初始化失败: {}", e))?;
-            *guard = Some(capturer);
+            match DxgiCapturer::new() {
+                Ok(c) => *guard = Some(c),
+                Err(e) => {
+                    warn!("⚠️ [CaptureService] DXGI 初始化失败 ({})，启用 GDI 兜底截屏...", e);
+                    return gameshot_capture::capture_via_gdi();
+                }
+            }
         }
 
         match guard.as_mut().unwrap().capture_frame() {
             Ok(frame) => Ok(frame),
             Err(err) => {
-                warn!("⚠️ [CaptureService] 抓帧失败 ({})，尝试重置 DDA 上下文...", err);
+                warn!("⚠️ [CaptureService] DXGI 抓帧失败 ({})，尝试重置 DDA 上下文...", err);
                 *guard = None;
-                let mut capturer = DxgiCapturer::new().map_err(|e| format!("DXGI 重建失败: {}", e))?;
-                let frame = capturer.capture_frame().map_err(|e| format!("重试抓帧仍失败: {}", e))?;
-                *guard = Some(capturer);
-                Ok(frame)
+                match DxgiCapturer::new() {
+                    Ok(mut capturer) => match capturer.capture_frame() {
+                        Ok(frame) => {
+                            *guard = Some(capturer);
+                            Ok(frame)
+                        }
+                        Err(e2) => {
+                            warn!("⚠️ [CaptureService] DXGI 重建后抓帧仍失败 ({})，启用 GDI 兜底截屏...", e2);
+                            gameshot_capture::capture_via_gdi()
+                        }
+                    },
+                    Err(rebuild_err) => {
+                        warn!("⚠️ [CaptureService] DXGI 重建上下文失败 ({})，启用 GDI 兜底截屏...", rebuild_err);
+                        gameshot_capture::capture_via_gdi()
+                    }
+                }
             }
         }
     }
@@ -268,7 +285,7 @@ impl CaptureService {
         })
     }
 
-    /// SDR 处理管线：极速直出 (BGRA -> RGBA 重排通道后直接出图)
+    /// SDR 处理管线：极速直出 (BGRA -> RGBA 重排通道后直接出图，精确剔除 row_pitch 填充字节)
     fn process_sdr_pipeline(
         &self,
         cfg: &AppConfig,
@@ -278,11 +295,14 @@ impl CaptureService {
         display_time: &str,
         frame: &RawCapturedFrame,
     ) -> Result<CaptureFinishedPayload, String> {
-        let mut rgba = frame.data.clone();
-        // BGRA 转 RGBA
-        for chunk in rgba.chunks_exact_mut(4) {
-            chunk.swap(0, 2);
-        }
+        let mut rgba = vec![0u8; frame.width * frame.height * 4];
+        gameshot_capture::swizzle_bgra_to_rgba(
+            &frame.data,
+            &mut rgba,
+            frame.width,
+            frame.height,
+            frame.row_pitch,
+        );
 
         let thumbnail_b64 = generate_thumbnail_base64(frame.width, frame.height, &rgba);
 

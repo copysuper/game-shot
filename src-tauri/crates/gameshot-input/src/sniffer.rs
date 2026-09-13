@@ -10,6 +10,10 @@ use windows::Win32::UI::Input::{
     GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
     RAWINPUTHEADER, RIDEV_INPUTSINK, RID_INPUT,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
+    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     PostMessageW, RegisterClassW, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK,
@@ -253,12 +257,19 @@ unsafe extern "system" fn low_level_keyboard_proc(
             let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
             let vk = kb.vkCode;
 
-            if let Some(key_name) = vk_to_string(vk) {
-                let pressed_key = TriggerKey::Keyboard(key_name);
+            // 过滤单独修饰键（避免用户刚按下 Ctrl 时就提前触发或录制成半成品）
+            if is_modifier_vk(vk) {
+                return CallNextHookEx(None, ncode, wparam, lparam);
+            }
+
+            if let Some(primary_name) = vk_to_string(vk) {
+                let (ctrl, alt, shift, win) = get_current_modifiers();
+                let combo_name = build_combo_string(ctrl, alt, shift, win, &primary_name);
+                let pressed_key = TriggerKey::Keyboard(combo_name);
 
                 let ctx_opt = { GLOBAL_CTX.lock().unwrap().clone() };
                 if let Some(ctx) = ctx_opt {
-                    // 1. 若处于录制模式，捕获第一个按下的键并退出录制
+                    // 1. 若处于录制模式，捕获完整组合键并退出录制
                     if ctx.is_recording.load(Ordering::SeqCst) {
                         ctx.is_recording.store(false, Ordering::SeqCst);
                         info!("🎯 [InputSniffer] 录制到键盘快捷键: {:?}", pressed_key);
@@ -266,9 +277,16 @@ unsafe extern "system" fn low_level_keyboard_proc(
                         return CallNextHookEx(None, ncode, wparam, lparam);
                     }
 
-                    // 2. 正常监听模式：比对是否命中配置的快捷键
+                    // 2. 正常监听模式：比对是否命中配置的目标快捷键 (支持标准化组合键比对)
                     let target = { ctx.target_trigger.read().unwrap().clone() };
-                    if target == pressed_key {
+                    let matched = match (&target, &pressed_key) {
+                        (TriggerKey::Keyboard(t), TriggerKey::Keyboard(p)) => {
+                            matches_keyboard_trigger(t, p)
+                        }
+                        _ => target == pressed_key,
+                    };
+
+                    if matched {
                         let now = Instant::now();
                         let mut last_trig = ctx.last_trigger_time.lock().unwrap();
                         let can_trig = last_trig
@@ -495,9 +513,105 @@ fn vk_to_string(vk: u32) -> Option<String> {
     Some(name.to_string())
 }
 
+/// 检查虚拟键码是否为单独的修饰键 (Ctrl/Alt/Shift/Win)
+pub fn is_modifier_vk(vk: u32) -> bool {
+    matches!(
+        vk,
+        0x10 | 0x11 | 0x12 | // VK_SHIFT, VK_CONTROL, VK_MENU
+        0xA0 | 0xA1 |       // VK_LSHIFT, VK_RSHIFT
+        0xA2 | 0xA3 |       // VK_LCONTROL, VK_RCONTROL
+        0xA4 | 0xA5 |       // VK_LMENU, VK_RMENU
+        0x5B | 0x5C         // VK_LWIN, VK_RWIN
+    )
+}
+
+/// 检查系统当前物理按下的修饰键状态 (Ctrl, Alt, Shift, Win)
+pub unsafe fn get_current_modifiers() -> (bool, bool, bool, bool) {
+    let ctrl = GetAsyncKeyState(VK_CONTROL.0 as i32) < 0
+        || GetAsyncKeyState(VK_LCONTROL.0 as i32) < 0
+        || GetAsyncKeyState(VK_RCONTROL.0 as i32) < 0;
+
+    let alt = GetAsyncKeyState(VK_MENU.0 as i32) < 0
+        || GetAsyncKeyState(VK_LMENU.0 as i32) < 0
+        || GetAsyncKeyState(VK_RMENU.0 as i32) < 0;
+
+    let shift = GetAsyncKeyState(VK_SHIFT.0 as i32) < 0
+        || GetAsyncKeyState(VK_LSHIFT.0 as i32) < 0
+        || GetAsyncKeyState(VK_RSHIFT.0 as i32) < 0;
+
+    let win = GetAsyncKeyState(VK_LWIN.0 as i32) < 0
+        || GetAsyncKeyState(VK_RWIN.0 as i32) < 0;
+
+    (ctrl, alt, shift, win)
+}
+
+/// 组装标准组合键字符串 (格式: Ctrl+Alt+Shift+Win+<Key>)
+pub fn build_combo_string(ctrl: bool, alt: bool, shift: bool, win: bool, primary_key: &str) -> String {
+    let mut parts = Vec::new();
+    if ctrl {
+        parts.push("Ctrl");
+    }
+    if alt {
+        parts.push("Alt");
+    }
+    if shift {
+        parts.push("Shift");
+    }
+    if win {
+        parts.push("Win");
+    }
+    parts.push(primary_key);
+    parts.join("+")
+}
+
+/// 组合键归一化比对（忽略键名大小写及修饰键顺序差异，如 Ctrl+Shift+S 等同于 Shift+Ctrl+S）
+pub fn matches_keyboard_trigger(target: &str, pressed: &str) -> bool {
+    let mut target_parts: Vec<String> = target.split('+').map(|s| s.trim().to_uppercase()).collect();
+    let mut pressed_parts: Vec<String> = pressed.split('+').map(|s| s.trim().to_uppercase()).collect();
+    target_parts.sort();
+    pressed_parts.sort();
+    target_parts == pressed_parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_matches_keyboard_trigger() {
+        // 单键比对
+        assert!(matches_keyboard_trigger("F12", "F12"));
+        assert!(matches_keyboard_trigger("f12", "F12"));
+        assert!(matches_keyboard_trigger("PrintScreen", "PrintScreen"));
+
+        // 组合键顺序无关性比对
+        assert!(matches_keyboard_trigger("Ctrl+Shift+S", "Shift+Ctrl+S"));
+        assert!(matches_keyboard_trigger("ctrl+alt+a", "Ctrl+Alt+A"));
+        assert!(matches_keyboard_trigger("Alt+Ctrl+S", "Ctrl+Alt+S"));
+        assert!(matches_keyboard_trigger("Ctrl+F12", "Ctrl+F12"));
+
+        // 不匹配情况
+        assert!(!matches_keyboard_trigger("Ctrl+Shift+S", "Ctrl+S"));
+        assert!(!matches_keyboard_trigger("Ctrl+Shift+S", "Alt+Shift+S"));
+    }
+
+    #[test]
+    fn test_build_combo_string() {
+        assert_eq!(build_combo_string(true, false, true, false, "S"), "Ctrl+Shift+S");
+        assert_eq!(build_combo_string(true, true, false, false, "A"), "Ctrl+Alt+A");
+        assert_eq!(build_combo_string(false, false, false, false, "F12"), "F12");
+        assert_eq!(build_combo_string(true, false, false, false, "F1"), "Ctrl+F1");
+    }
+
+    #[test]
+    fn test_is_modifier_vk() {
+        assert!(is_modifier_vk(0x11)); // VK_CONTROL
+        assert!(is_modifier_vk(0x10)); // VK_SHIFT
+        assert!(is_modifier_vk(0x12)); // VK_MENU
+        assert!(is_modifier_vk(0x5B)); // VK_LWIN
+        assert!(!is_modifier_vk(0x7B)); // VK_F12
+        assert!(!is_modifier_vk(0x41)); // 'A'
+    }
 
     #[test]
     fn test_hook_registration() {

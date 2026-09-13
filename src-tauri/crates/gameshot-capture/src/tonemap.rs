@@ -31,8 +31,10 @@ pub fn half_to_f32(h: u16) -> f32 {
             f32::NAN
         }
     } else {
-        let f32_bits = ((s as u32) << 31) | (((e as u32 - 15 + 127) & 0xff) << 23) | ((f as u32) << 13);
-        f32::from_bits(f32_bits)
+        let exp = (e as u32 + 112) << 23;
+        let mant = (f as u32) << 13;
+        let sign = (s as u32) << 31;
+        f32::from_bits(sign | exp | mant)
     }
 }
 
@@ -198,6 +200,12 @@ mod tests {
         assert_eq!(half_to_f32(0x3C00), 1.0);
         // -1.0 in FP16 is 0xBC00
         assert_eq!(half_to_f32(0xBC00), -1.0);
+        // 0.5 in FP16 is 0x3800
+        assert_eq!(half_to_f32(0x3800), 0.5);
+        // 0.25 in FP16 is 0x3400
+        assert_eq!(half_to_f32(0x3400), 0.25);
+        // 2.0 in FP16 is 0x4000
+        assert_eq!(half_to_f32(0x4000), 2.0);
     }
 
     #[test]

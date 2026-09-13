@@ -1,8 +1,6 @@
 //! 图像格式编码器 (10-bit 真 HDR AVIF 与 SDR PNG/JPEG/AVIF8)
 
 use crate::model::SdrFormat;
-use avif_serialize::constants::{ColorPrimaries, MatrixCoefficients, TransferCharacteristics};
-use avif_serialize::Aviffy;
 use ravif::{BitDepth, ColorModel, Encoder, Img};
 use std::io::Cursor;
 use tracing::debug;
@@ -64,24 +62,8 @@ pub fn encode_hdr_avif(
         )
         .map_err(|e| format!("ravif 10-bit 编码失败: {:?}", e))?;
 
-    // 3. 借助 avif-serialize 封装 ISOBMFF 并注入 CICP 元数据 (BT.2020 + SMPTE 2084 PQ)
-    let mut aviffy = Aviffy::new();
-    aviffy.set_color_primaries(ColorPrimaries::Bt2020);
-    aviffy.set_transfer_characteristics(TransferCharacteristics::Smpte2084);
-    aviffy.set_matrix_coefficients(MatrixCoefficients::Bt2020Ncl);
-    aviffy.set_full_color_range(true);
-    aviffy.set_content_light_level(1000, 400);
-
-    let offset = encoded.avif_file.len().saturating_sub(encoded.color_byte_size);
-    let av1_payload = &encoded.avif_file[offset..];
-
-    let mut out_bytes = Vec::new();
-    aviffy
-        .write(&mut out_bytes, av1_payload, None, width as u32, height as u32, 10)
-        .map_err(|e| format!("avif-serialize 写入失败: {:?}", e))?;
-
-    debug!("✨ [Encoder] 10-bit HDR AVIF 编码完成，体积: {} 字节", out_bytes.len());
-    Ok(out_bytes)
+    debug!("✨ [Encoder] 10-bit HDR AVIF 编码完成，体积: {} 字节", encoded.avif_file.len());
+    Ok(encoded.avif_file)
 }
 
 /// 编码 SDR 图像 (PNG / JPEG / AVIF 8-bit)

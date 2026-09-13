@@ -117,6 +117,17 @@ unsafe fn run_live_capture() -> Result<()> {
         let mut desktop_resource = None;
 
         let res = dupl.AcquireNextFrame(100, &mut frame_info, &mut desktop_resource);
+        if attempt == 1 || attempt == 2 {
+            println!("Attempt {}: res={:?}, LastPresentTime={}, AccumulatedFrames={}, ProtectedContentMaskedOut={}, Format={:?}",
+                attempt, res, frame_info.LastPresentTime, frame_info.AccumulatedFrames, frame_info.ProtectedContentMaskedOut.as_bool(),
+                desktop_resource.as_ref().map(|r| {
+                    let t: ID3D11Texture2D = r.cast().unwrap();
+                    let mut d = D3D11_TEXTURE2D_DESC::default();
+                    t.GetDesc(&mut d);
+                    d.Format
+                })
+            );
+        }
         if res.is_ok() && desktop_resource.is_some() {
             let res_tex: ID3D11Texture2D = desktop_resource.unwrap().cast()?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -126,7 +137,17 @@ unsafe fn run_live_capture() -> Result<()> {
             tex_height = desc.Height as usize;
             is_fp16 = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
 
-            if staging_tex.is_none() {
+            let mut recreate = staging_tex.is_none();
+            if let Some(ref st) = staging_tex {
+                let mut sd = D3D11_TEXTURE2D_DESC::default();
+                st.GetDesc(&mut sd);
+                if sd.Format != desc.Format {
+                    recreate = true;
+                }
+            }
+
+            if recreate {
+                println!("Creating staging texture with format {:?}", desc.Format);
                 let staging_desc = D3D11_TEXTURE2D_DESC {
                     Width: desc.Width,
                     Height: desc.Height,

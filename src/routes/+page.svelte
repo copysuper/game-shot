@@ -153,30 +153,72 @@
     e.preventDefault();
     e.stopPropagation();
 
-    let keyName = "";
-    if (e.key.startsWith("F") && !isNaN(Number(e.key.slice(1)))) {
-      keyName = e.key; // F1 ~ F24
-    } else if (e.key === "PrintScreen") {
-      keyName = "PrintScreen";
-    } else if (e.key === " " || e.code === "Space") {
-      keyName = "Space";
-    } else if (e.key === "Enter") {
-      keyName = "Enter";
-    } else if (e.key === "Escape") {
+    // 如果按下单独的 Escape 键 (无修饰键)，取消录制
+    if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
       handleCancelRecording();
       return;
-    } else if (e.key.length === 1) {
-      keyName = e.key.toUpperCase();
-    } else {
-      keyName = e.key;
     }
 
-    if (keyName) {
-      const newTrigger: TriggerKey = { type: "Keyboard", value: keyName };
+    // 如果当前按下的只是修饰键本身，不结束录制，动态提示正在组合
+    if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) {
+      const activeMods: string[] = [];
+      if (e.ctrlKey) activeMods.push("Ctrl");
+      if (e.altKey) activeMods.push("Alt");
+      if (e.shiftKey) activeMods.push("Shift");
+      if (e.metaKey) activeMods.push("Win");
+      if (activeMods.length > 0) {
+        statusMessage = `正在录制组合键: ${activeMods.join(" + ")} + ...`;
+      }
+      return;
+    }
+
+    let primaryKey = "";
+    if (e.key.startsWith("F") && !isNaN(Number(e.key.slice(1)))) {
+      primaryKey = e.key; // F1 ~ F24
+    } else if (e.key === "PrintScreen") {
+      primaryKey = "PrintScreen";
+    } else if (e.key === " " || e.code === "Space") {
+      primaryKey = "Space";
+    } else if (e.key === "Enter") {
+      primaryKey = "Enter";
+    } else if (e.key === "Tab") {
+      primaryKey = "Tab";
+    } else if (e.key === "Backspace") {
+      primaryKey = "Backspace";
+    } else if (e.key === "Delete") {
+      primaryKey = "Delete";
+    } else if (e.key === "Insert") {
+      primaryKey = "Insert";
+    } else if (e.key === "Home") {
+      primaryKey = "Home";
+    } else if (e.key === "End") {
+      primaryKey = "End";
+    } else if (e.key === "PageUp") {
+      primaryKey = "PageUp";
+    } else if (e.key === "PageDown") {
+      primaryKey = "PageDown";
+    } else if (e.key === "Escape") {
+      primaryKey = "Escape";
+    } else if (e.key.length === 1) {
+      primaryKey = e.key.toUpperCase();
+    } else {
+      primaryKey = e.key;
+    }
+
+    if (primaryKey) {
+      const parts: string[] = [];
+      if (e.ctrlKey) parts.push("Ctrl");
+      if (e.altKey) parts.push("Alt");
+      if (e.shiftKey) parts.push("Shift");
+      if (e.metaKey) parts.push("Win");
+      parts.push(primaryKey);
+      const combo = parts.join("+");
+
+      const newTrigger: TriggerKey = { type: "Keyboard", value: combo };
       handleSetShortcutPreset(newTrigger);
       isRecordingKey = false;
       cancelRecordingShortcut();
-      statusMessage = `已成功录制快捷键: ${keyName}`;
+      statusMessage = `已成功录制快捷键: ${combo}`;
     }
   }
 

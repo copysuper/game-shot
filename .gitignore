@@ -12,4 +12,5 @@ vite.config.ts.timestamp-*
 # Rust / Tauri
 src-tauri/target/
 /target/
-/test_output/
+# Test outputs
+**/test_output/

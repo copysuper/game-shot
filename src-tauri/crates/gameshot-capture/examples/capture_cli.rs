@@ -59,13 +59,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut file = File::create(&avif_path)?;
             file.write_all(&avif_bytes)?;
             info!("🎉 HDR 截图保存成功: {:?} ({} KB)", avif_path, avif_bytes.len() / 1024);
+
+            info!("5. 同时生成 AgX SDR 预览图用于直观比对...");
+            let sdr_rgba = gameshot_capture::tonemap::tonemap_f16_to_rgba8(
+                frame.width,
+                frame.height,
+                f16_data,
+                frame.row_pitch,
+                gameshot_capture::model::TonemapAlgorithm::AgX,
+            );
+            let png_bytes = encode_sdr_image(
+                frame.width,
+                frame.height,
+                &sdr_rgba,
+                SdrFormat::Png,
+                90,
+            )?;
+            let png_path = out_dir.join("cli_hdr_tonemapped.png");
+            let mut file = File::create(&png_path)?;
+            file.write_all(&png_bytes)?;
+            info!("🎉 AgX SDR 预览图保存成功: {:?} ({} KB)", png_path, png_bytes.len() / 1024);
         }
         ScreenColorFormat::SdrBgra8 => {
             info!("4. 检测到 SDR 桌面，正在转换为 PNG...");
-            let mut rgba = frame.data.clone();
-            for chunk in rgba.chunks_exact_mut(4) {
-                chunk.swap(0, 2);
-            }
+            let mut rgba = vec![0u8; frame.width * frame.height * 4];
+            gameshot_capture::swizzle_bgra_to_rgba(
+                &frame.data,
+                &mut rgba,
+                frame.width,
+                frame.height,
+                frame.row_pitch,
+            );
             let png_bytes = encode_sdr_image(
                 frame.width,
                 frame.height,

@@ -186,14 +186,28 @@ unsafe fn run_e2e_pipeline() -> Result<()> {
         // HDR 模式: 输出 AgX SDR 预览缩略图 + 10-bit HDR AVIF
         let mut rgb_sdr = vec![0u8; width * height * 3];
         let f16_ptr = p_data as *const u16;
-
         for y in 0..height {
             let row_offset = (y * pitch) / 2;
             for x in 0..width {
                 let px_idx = row_offset + x * 4;
-                let r = ((f16_ptr.add(px_idx).read()) as f32) / 65535.0;
-                let g = ((f16_ptr.add(px_idx + 1).read()) as f32) / 65535.0;
-                let b = ((f16_ptr.add(px_idx + 2).read()) as f32) / 65535.0;
+                let u_r = f16_ptr.add(px_idx).read();
+                let u_g = f16_ptr.add(px_idx + 1).read();
+                let u_b = f16_ptr.add(px_idx + 2).read();
+                let r = (u_r as f32) / 65535.0;
+                let g = (u_g as f32) / 65535.0;
+                let b = (u_b as f32) / 65535.0;
+
+                if y == height / 2 && x == width / 2 {
+                    println!("Diagnostic Center Pixel:");
+                    println!("  u16 raw: r=0x{:04X} ({}), g=0x{:04X} ({}), b=0x{:04X} ({})", u_r, u_r, u_g, u_g, u_b, u_b);
+                    println!("  linear div 65535: r={}, g={}, b={}", r, g, b);
+                    let half_r = gameshot_capture::tonemap::half_to_f32(u_r);
+                    let half_g = gameshot_capture::tonemap::half_to_f32(u_g);
+                    let half_b = gameshot_capture::tonemap::half_to_f32(u_b);
+                    println!("  half_to_f32: r={}, g={}, b={}", half_r, half_g, half_b);
+                    let (tm_r, tm_g, tm_b) = gameshot_capture::tonemap::tonemap_pixel(gameshot_capture::model::TonemapAlgorithm::AgX, half_r, half_g, half_b);
+                    println!("  AgX tonemap: r={}, g={}, b={}", tm_r, tm_g, tm_b);
+                }
 
                 let dst_idx = (y * width + x) * 3;
                 rgb_sdr[dst_idx] = (r * 255.0) as u8;
