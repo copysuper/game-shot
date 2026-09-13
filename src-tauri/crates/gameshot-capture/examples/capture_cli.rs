@@ -27,6 +27,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::create_dir_all(out_dir)?;
     }
 
+    info!("0. 探测当前主桌面物理硬件显示器实时状态...");
+    match gameshot_capture::probe_display_info() {
+        Ok(info) => info!("📺 [Display Probe] 检测结果: {:?}", info),
+        Err(e) => info!("⚠️ [Display Probe] 探测失败: {}", e),
+    }
+
     info!("1. 触发零激活全屏微光 OSD 与快门提示音...");
     play_shutter_sound(100);
     show_shutter_overlay(80);

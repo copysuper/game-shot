@@ -14,10 +14,21 @@ export type TriggerKey =
       type: "Gamepad";
       value: {
         name: string;
-        byte_offset: number;
-        bit_mask: number;
+        byte_offset?: number;
+        bit_mask?: number;
+        buttons?: string[];
       };
     };
+
+export interface DisplayInfo {
+  is_hdr: boolean;
+  color_space: number;
+  color_space_name: string;
+  bits_per_color: number;
+  width: number;
+  height: number;
+  monitor_name: string;
+}
 
 export interface AppConfig {
   save_directory: string;

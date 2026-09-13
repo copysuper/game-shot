@@ -20,3 +20,9 @@ pub async fn get_recent_captures(
 ) -> Result<Vec<CaptureFinishedPayload>, String> {
     Ok(capture_service.get_recent_captures())
 }
+
+/// 获取当前主显示器的实时物理色彩空间、HDR 状态与分辨率
+#[tauri::command]
+pub async fn get_display_info() -> Result<gameshot_capture::DisplayInfo, String> {
+    gameshot_capture::probe_display_info()
+}

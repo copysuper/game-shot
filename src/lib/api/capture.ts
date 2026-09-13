@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { CaptureFinishedPayload } from "./types";
+import type { CaptureFinishedPayload, DisplayInfo } from "./types";
 
 export async function triggerCapture(): Promise<CaptureFinishedPayload> {
   return await invoke<CaptureFinishedPayload>("trigger_capture");
@@ -10,6 +10,10 @@ export async function triggerCapture(): Promise<CaptureFinishedPayload> {
 
 export async function getRecentCaptures(): Promise<CaptureFinishedPayload[]> {
   return await invoke<CaptureFinishedPayload[]>("get_recent_captures");
+}
+
+export async function getDisplayInfo(): Promise<DisplayInfo> {
+  return await invoke<DisplayInfo>("get_display_info");
 }
 
 export async function onCaptureFinished(

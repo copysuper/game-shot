@@ -32,6 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_
 pub struct DxgiCapturer {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
+    output: IDXGIOutput,
     duplication: IDXGIOutputDuplication,
     staging_texture: ID3D11Texture2D,
     staging_desc: D3D11_TEXTURE2D_DESC,
@@ -219,6 +220,7 @@ impl DxgiCapturer {
             Ok(Self {
                 device,
                 context,
+                output,
                 duplication,
                 staging_texture,
                 staging_desc,
@@ -227,6 +229,39 @@ impl DxgiCapturer {
                 height,
                 format: color_format,
             })
+        }
+    }
+
+    /// 重新创建 DDA 重复输出会话 (应对物理 HDR 切换、分辨率变动或显存上下文丢失)
+    pub fn recreate_duplication(&mut self, is_hdr: bool) -> Result<(), String> {
+        info!("🔄 [DxgiCapturer] 正在重建 DDA 会话 (目标 HDR 模式: {})...", is_hdr);
+        unsafe {
+            let duplication = if is_hdr {
+                if let Ok(output5) = self.output.cast::<IDXGIOutput5>() {
+                    let supported_formats = [
+                        DXGI_FORMAT_R16G16B16A16_FLOAT,
+                        DXGI_FORMAT_B8G8R8A8_UNORM,
+                    ];
+                    output5.DuplicateOutput1(&self.device, 0, &supported_formats).ok()
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            let duplication = match duplication {
+                Some(d) => d,
+                None => {
+                    let output1: IDXGIOutput1 = self.output.cast().map_err(|e| format!("Cast IDXGIOutput1 失败: {:?}", e))?;
+                    output1.DuplicateOutput(&self.device).map_err(|e| format!("DuplicateOutput 失败: {:?}", e))?
+                }
+            };
+
+            self.duplication = duplication;
+            self.is_hdr_display = is_hdr;
+            info!("✅ [DxgiCapturer] DDA 会话重建成功！");
+            Ok(())
         }
     }
 
@@ -288,6 +323,29 @@ impl DxgiCapturer {
                 }
             }
 
+            // 0. 瞬态探测显示器当前的真实物理色彩空间与分辨率 (微秒级 Direct3D 查询)
+            let (real_is_hdr, real_w, real_h) = if let Ok(output6) = self.output.cast::<IDXGIOutput6>() {
+                if let Ok(desc1) = output6.GetDesc1() {
+                    let is_hdr = desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 || desc1.BitsPerColor > 8;
+                    let w = (desc1.DesktopCoordinates.right - desc1.DesktopCoordinates.left).abs() as usize;
+                    let h = (desc1.DesktopCoordinates.bottom - desc1.DesktopCoordinates.top).abs() as usize;
+                    (is_hdr, w, h)
+                } else {
+                    (self.is_hdr_display, self.width, self.height)
+                }
+            } else {
+                (self.is_hdr_display, self.width, self.height)
+            };
+
+            // 如果显示器物理 HDR 状态变更 (如 Win+Alt+B 快捷键触发) 或分辨率变动，立即重建 DDA 会话
+            if real_is_hdr != self.is_hdr_display || (real_w > 0 && real_w != self.width) || (real_h > 0 && real_h != self.height) {
+                info!(
+                    "🔄 [DxgiCapturer] 检测到系统显示器状态变动: HDR({} -> {}), 分辨率({}x{} -> {}x{})，立即重塑 DDA 管线",
+                    self.is_hdr_display, real_is_hdr, self.width, self.height, real_w, real_h
+                );
+                let _ = self.recreate_duplication(real_is_hdr);
+            }
+
             let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut desktop_resource = None;
 
@@ -297,13 +355,19 @@ impl DxgiCapturer {
                 if res.is_ok() && desktop_resource.is_some() {
                     break;
                 }
-                if res.is_ok() {
+                if let Err(err) = res {
+                    warn!("⚠️ [DxgiCapturer] AcquireNextFrame 返回错误 ({:?})，尝试重建 DDA 会话...", err);
+                    if self.recreate_duplication(self.is_hdr_display).is_err() {
+                        // 重建失败，退出循环，由后续 GDI 兜底直取最新屏幕，绝不复用旧帧！
+                        break;
+                    }
+                } else if res.is_ok() {
                     let _ = self.duplication.ReleaseFrame();
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
 
-            // 若有新帧，检查格式并更新至暂存纹理；若桌面完全静态未发生重绘，则无缝复用暂存纹理最新画面
+            // 若有新帧，检查格式并更新至暂存纹理；若未能获取到新帧，绝不复用旧暂存纹理，立即启用 GDI 兜底直取当前屏幕
             if let Some(resource) = desktop_resource {
                 if let Ok(desktop_texture) = resource.cast::<ID3D11Texture2D>() {
                     let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -316,7 +380,8 @@ impl DxgiCapturer {
                 }
                 let _ = self.duplication.ReleaseFrame();
             } else {
-                debug!("⚡ [DxgiCapturer] 屏幕处于静态无刷新状态，复用当前显存最新帧缓存");
+                warn!("⚠️ [DxgiCapturer] DXGI 经历重试/重建后未能获取到当前新帧，立即启用 GDI 硬件直取当前最新屏幕，彻底杜绝历史残影与旧帧复用！");
+                return capture_via_gdi();
             }
 
             debug!("⚡ [DxgiCapturer] GPU 表面获取与显存拷贝完成，耗时: {:.2} ms", t_start.elapsed().as_secs_f64() * 1000.0);
@@ -474,5 +539,47 @@ pub fn capture_via_gdi() -> Result<RawCapturedFrame, String> {
             row_pitch,
             data: buffer,
         })
+    }
+}
+
+/// 查询当前主桌面显示器的实时物理硬件显示信息 (HDR 模式、色彩空间、色深与物理分辨率)
+pub fn probe_display_info() -> Result<crate::model::DisplayInfo, String> {
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(|e| format!("CreateDXGIFactory1 失败: {:?}", e))?;
+        let mut adapter_idx = 0;
+        while let Ok(adapter) = factory.EnumAdapters1(adapter_idx) {
+            adapter_idx += 1;
+            let mut out_idx = 0;
+            while let Ok(out) = adapter.EnumOutputs(out_idx) {
+                out_idx += 1;
+                if let Ok(out_desc) = out.GetDesc() {
+                    if out_desc.AttachedToDesktop.as_bool() {
+                        if let Ok(out6) = out.cast::<IDXGIOutput6>() {
+                            if let Ok(desc1) = out6.GetDesc1() {
+                                let is_hdr = desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 || desc1.BitsPerColor > 8;
+                                let w = (desc1.DesktopCoordinates.right - desc1.DesktopCoordinates.left).abs() as u32;
+                                let h = (desc1.DesktopCoordinates.bottom - desc1.DesktopCoordinates.top).abs() as u32;
+                                let dev_name = String::from_utf16_lossy(&desc1.DeviceName).trim_matches('\0').to_string();
+                                let cs_name = if is_hdr {
+                                    "HDR10 (Rec.2020 / PQ)".to_string()
+                                } else {
+                                    "SDR (IEC 61966-2-1 sRGB)".to_string()
+                                };
+                                return Ok(crate::model::DisplayInfo {
+                                    is_hdr,
+                                    color_space: desc1.ColorSpace.0 as u32,
+                                    color_space_name: cs_name,
+                                    bits_per_color: desc1.BitsPerColor,
+                                    width: w,
+                                    height: h,
+                                    monitor_name: dev_name,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Err("未能枚举到活跃桌面显示器".to_string())
     }
 }

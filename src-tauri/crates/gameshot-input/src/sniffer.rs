@@ -1,5 +1,7 @@
 use crate::model::{InputEvent, TriggerKey};
 use crossbeam_channel::Sender;
+use gilrs::{Button, Event, EventType, Gilrs};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -48,12 +50,13 @@ pub struct InputSniffer {
     target_trigger: Arc<RwLock<TriggerKey>>,
     is_recording: Arc<AtomicBool>,
     worker_handle: Option<std::thread::JoinHandle<()>>,
+    gilrs_handle: Option<std::thread::JoinHandle<()>>,
     worker_hwnd: Arc<Mutex<Option<SafeHwnd>>>,
     is_running: Arc<AtomicBool>,
 }
 
 impl InputSniffer {
-    /// 启动输入嗅探后台服务线程
+    /// 启动输入嗅探后台服务线程 (Win32 RawInput/键盘钩子 + Gilrs 手柄多按键联动)
     ///
     /// # 参数
     /// * `initial_trigger` - 初始需要监听的截图快捷键
@@ -74,7 +77,7 @@ impl InputSniffer {
 
         {
             let mut global = GLOBAL_CTX.lock().unwrap();
-            *global = Some(ctx);
+            *global = Some(ctx.clone());
         }
 
         let is_running_clone = is_running.clone();
@@ -83,7 +86,7 @@ impl InputSniffer {
         let handle = std::thread::Builder::new()
             .name("gameshot-input-worker".to_string())
             .spawn(move || {
-                info!("🎮 [InputSniffer] 启动底层输入监听线程...");
+                info!("🎮 [InputSniffer] 启动底层 Win32 输入监听线程...");
                 unsafe {
                     run_win32_input_loop(is_running_clone, worker_hwnd_clone);
                 }
@@ -91,10 +94,22 @@ impl InputSniffer {
             })
             .expect("未能创建 gameshot-input-worker 线程");
 
+        let is_running_gilrs = is_running.clone();
+        let ctx_gilrs = ctx.clone();
+        let gilrs_handle = std::thread::Builder::new()
+            .name("gameshot-gilrs-worker".to_string())
+            .spawn(move || {
+                info!("🎮 [InputSniffer] 启动 Gilrs 全局手柄多按键联动监听线程...");
+                run_gilrs_loop(is_running_gilrs, ctx_gilrs);
+                info!("🎮 [InputSniffer] Gilrs 手柄监听线程已安全退出");
+            })
+            .ok();
+
         Self {
             target_trigger,
             is_recording,
             worker_handle: Some(handle),
+            gilrs_handle,
             worker_hwnd,
             is_running,
         }
@@ -140,6 +155,10 @@ impl InputSniffer {
             let _ = handle.join();
         }
 
+        if let Some(handle) = self.gilrs_handle.take() {
+            let _ = handle.join();
+        }
+
         {
             let mut global = GLOBAL_CTX.lock().unwrap();
             *global = None;
@@ -150,6 +169,235 @@ impl InputSniffer {
 impl Drop for InputSniffer {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+// ============================================================================
+// Gilrs 全局手柄事件循环、多按键联动 (LB+RB) 录制与触发
+// ============================================================================
+
+/// 将 gilrs::Button 转换为人类友好的标准缩写名称
+pub fn button_to_str(btn: Button) -> Option<&'static str> {
+    match btn {
+        Button::LeftTrigger => Some("LB"),
+        Button::RightTrigger => Some("RB"),
+        Button::LeftTrigger2 => Some("LT"),
+        Button::RightTrigger2 => Some("RT"),
+        Button::South => Some("A"),
+        Button::East => Some("B"),
+        Button::West => Some("X"),
+        Button::North => Some("Y"),
+        Button::Select => Some("Back"),
+        Button::Start => Some("Start"),
+        Button::Mode => Some("Guide"),
+        Button::LeftThumb => Some("L3"),
+        Button::RightThumb => Some("R3"),
+        Button::DPadUp => Some("DPadUp"),
+        Button::DPadDown => Some("DPadDown"),
+        Button::DPadLeft => Some("DPadLeft"),
+        Button::DPadRight => Some("DPadRight"),
+        _ => None,
+    }
+}
+
+/// 将名称反向映射为 gilrs::Button
+pub fn str_to_button(s: &str) -> Option<Button> {
+    match s.trim().to_uppercase().as_str() {
+        "LB" | "L1" => Some(Button::LeftTrigger),
+        "RB" | "R1" => Some(Button::RightTrigger),
+        "LT" | "L2" => Some(Button::LeftTrigger2),
+        "RT" | "R2" => Some(Button::RightTrigger2),
+        "A" | "CROSS" => Some(Button::South),
+        "B" | "CIRCLE" => Some(Button::East),
+        "X" | "SQUARE" => Some(Button::West),
+        "Y" | "TRIANGLE" => Some(Button::North),
+        "BACK" | "SELECT" | "VIEW" => Some(Button::Select),
+        "START" | "MENU" | "OPTIONS" => Some(Button::Start),
+        "GUIDE" | "MODE" | "HOME" | "PS" => Some(Button::Mode),
+        "L3" | "LS" => Some(Button::LeftThumb),
+        "R3" | "RS" => Some(Button::RightThumb),
+        "DPADUP" | "DPAD_UP" | "UP" => Some(Button::DPadUp),
+        "DPADDOWN" | "DPAD_DOWN" | "DOWN" => Some(Button::DPadDown),
+        "DPADLEFT" | "DPAD_LEFT" | "LEFT" => Some(Button::DPadLeft),
+        "DPADRIGHT" | "DPAD_RIGHT" | "RIGHT" => Some(Button::DPadRight),
+        _ => None,
+    }
+}
+
+fn button_sort_priority(name: &str) -> u32 {
+    match name {
+        "LB" => 1,
+        "RB" => 2,
+        "LT" => 3,
+        "RT" => 4,
+        "A" => 10,
+        "B" => 11,
+        "X" => 12,
+        "Y" => 13,
+        "Back" => 20,
+        "Start" => 21,
+        "Guide" => 22,
+        "L3" => 30,
+        "R3" => 31,
+        "DPadUp" => 40,
+        "DPadDown" => 41,
+        "DPadLeft" => 42,
+        "DPadRight" => 43,
+        _ => 99,
+    }
+}
+
+fn run_gilrs_loop(is_running: Arc<AtomicBool>, ctx: Arc<GlobalContext>) {
+    let mut gilrs = match Gilrs::new() {
+        Ok(g) => g,
+        Err(e) => {
+            warn!("⚠️ [GilrsWorker] 初始化 Gilrs 手柄引擎失败: {:?}", e);
+            return;
+        }
+    };
+
+    info!("🎮 [GilrsWorker] Gilrs 手柄引擎就绪，正在后台轮询手柄设备事件...");
+
+    let mut held_buttons: HashSet<Button> = HashSet::new();
+    let mut recording_set: HashSet<Button> = HashSet::new();
+    let mut recording_last_press: Option<Instant> = None;
+
+    while is_running.load(Ordering::SeqCst) {
+        let mut had_event = false;
+
+        while let Some(Event { id, event, .. }) = gilrs.next_event() {
+            had_event = true;
+            match event {
+                EventType::ButtonPressed(btn, _) => {
+                    held_buttons.insert(btn);
+
+                    if ctx.is_recording.load(Ordering::SeqCst) {
+                        if let Some(_) = button_to_str(btn) {
+                            recording_set.insert(btn);
+                            recording_last_press = Some(Instant::now());
+                            debug!("🎮 [GilrsWorker] 录制中捕获手柄按键: {:?} (当前集合: {:?})", btn, recording_set);
+                        }
+                    } else {
+                        check_gamepad_trigger(&ctx, &held_buttons);
+                    }
+                }
+                EventType::ButtonReleased(btn, _) => {
+                    held_buttons.remove(&btn);
+
+                    // 录制模式下：一旦有按键松开，说明用户已完成一组按键输入，立即进行防抖结算
+                    if ctx.is_recording.load(Ordering::SeqCst) && !recording_set.is_empty() {
+                        finalize_gamepad_recording(&ctx, &mut recording_set, &mut recording_last_press);
+                    }
+                }
+                EventType::Connected => {
+                    let dev_name = gilrs.gamepad(id).name().to_string();
+                    info!("🎮 [GilrsWorker] 手柄设备已连接: {}", dev_name);
+                    let _ = ctx.sender.send(InputEvent::DeviceStatusChanged {
+                        connected: true,
+                        device_name: dev_name,
+                    });
+                }
+                EventType::Disconnected => {
+                    info!("🎮 [GilrsWorker] 手柄设备已断开连接");
+                    let _ = ctx.sender.send(InputEvent::DeviceStatusChanged {
+                        connected: false,
+                        device_name: "未连接手柄".to_string(),
+                    });
+                }
+                _ => {}
+            }
+        }
+
+        // 录制防抖超时结算：当按住多个按键保持 300ms 且未继续新增按键时自动完成结算
+        if ctx.is_recording.load(Ordering::SeqCst) {
+            if let Some(last_t) = recording_last_press {
+                if last_t.elapsed() > Duration::from_millis(300) && !recording_set.is_empty() {
+                    finalize_gamepad_recording(&ctx, &mut recording_set, &mut recording_last_press);
+                }
+            }
+        } else if !recording_set.is_empty() {
+            recording_set.clear();
+            recording_last_press = None;
+        }
+
+        if !had_event {
+            std::thread::sleep(Duration::from_millis(6));
+        }
+    }
+}
+
+fn finalize_gamepad_recording(
+    ctx: &GlobalContext,
+    recording_set: &mut HashSet<Button>,
+    recording_last_press: &mut Option<Instant>,
+) {
+    if recording_set.is_empty() {
+        return;
+    }
+
+    let mut names: Vec<&'static str> = recording_set.iter().filter_map(|b| button_to_str(*b)).collect();
+    recording_set.clear();
+    *recording_last_press = None;
+
+    if names.is_empty() {
+        return;
+    }
+
+    names.sort_by_key(|n| button_sort_priority(n));
+    let combo_name = names.join(" + ");
+    let buttons: Vec<String> = names.into_iter().map(|s| s.to_string()).collect();
+
+    let trigger = TriggerKey::Gamepad {
+        name: combo_name,
+        byte_offset: 0,
+        bit_mask: 0,
+        buttons,
+    };
+
+    ctx.is_recording.store(false, Ordering::SeqCst);
+    info!("🎯 [GilrsWorker] 手柄组合键录制完成: {:?}", trigger);
+    let _ = ctx.sender.send(InputEvent::KeyRecorded(trigger));
+}
+
+fn check_gamepad_trigger(ctx: &GlobalContext, held_buttons: &HashSet<Button>) {
+    let target = { ctx.target_trigger.read().unwrap().clone() };
+    if let TriggerKey::Gamepad {
+        ref buttons,
+        ref name,
+        byte_offset,
+        bit_mask,
+    } = target
+    {
+        let matched = if !buttons.is_empty() {
+            buttons.iter().all(|b_name| {
+                if let Some(btn) = str_to_button(b_name) {
+                    held_buttons.contains(&btn)
+                } else {
+                    false
+                }
+            })
+        } else if byte_offset == 12 && bit_mask == 0x08 {
+            // Xbox 物理 Share 键由 RawInput 专门捕获，此处忽略
+            false
+        } else if let Some(btn) = str_to_button(name) {
+            held_buttons.contains(&btn)
+        } else {
+            false
+        };
+
+        if matched {
+            let now = Instant::now();
+            let mut last_trig = ctx.last_trigger_time.lock().unwrap();
+            let can_trig = last_trig
+                .map(|t| now.duration_since(t) > Duration::from_millis(250))
+                .unwrap_or(true);
+
+            if can_trig {
+                *last_trig = Some(now);
+                info!("⚡ [GilrsWorker] 命中手柄联动截图键: {:?}", target);
+                let _ = ctx.sender.send(InputEvent::TriggerFired(target));
+            }
+        }
     }
 }
 
@@ -416,7 +664,8 @@ fn handle_hid_payload(ctx: &GlobalContext, current_payload: &[u8]) {
         for bit_idx in 0..8 {
             let mask = 1 << bit_idx;
             if (pressed_bits & mask) != 0 {
-                let name = if offset == 12 && mask == 0x08 {
+                let is_xbox_share = offset == 12 && mask == 0x08;
+                let name = if is_xbox_share {
                     "Xbox Share".to_string()
                 } else {
                     format!("Gamepad B{}:M{:02X}", offset, mask)
@@ -426,20 +675,21 @@ fn handle_hid_payload(ctx: &GlobalContext, current_payload: &[u8]) {
                     name,
                     byte_offset: offset,
                     bit_mask: mask,
+                    buttons: Vec::new(),
                 };
 
-                // 1. 录制模式：直接录入
-                if ctx.is_recording.load(Ordering::SeqCst) {
+                // 1. 录制模式：如果命中了专属的物理 Xbox Share 键，直接录入；常规按键交由 Gilrs 组合键处理
+                if ctx.is_recording.load(Ordering::SeqCst) && is_xbox_share {
                     ctx.is_recording.store(false, Ordering::SeqCst);
-                    info!("🎯 [InputSniffer] 录制到手柄按键: {:?}", pressed_gamepad_key);
+                    info!("🎯 [InputSniffer] 录制到专属物理手柄按键: {:?}", pressed_gamepad_key);
                     let _ = ctx.sender.send(InputEvent::KeyRecorded(pressed_gamepad_key.clone()));
                     return;
                 }
 
-                // 2. 正常模式：判断是否命中配置的目标手柄键
+                // 2. 正常模式：判断是否命中配置的目标手柄键 (如物理 Xbox Share 键)
                 let target = { ctx.target_trigger.read().unwrap().clone() };
                 if let TriggerKey::Gamepad { byte_offset: target_offset, bit_mask: target_mask, .. } = target {
-                    if target_offset == offset && (target_mask & mask) != 0 {
+                    if target_offset == offset && (target_mask & mask) != 0 && (target_offset == 12 || is_xbox_share) {
                         let now = Instant::now();
                         let mut last_trig = ctx.last_trigger_time.lock().unwrap();
                         let can_trig = last_trig
@@ -627,6 +877,23 @@ mod tests {
             SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), hmod.map(|h| windows::Win32::Foundation::HINSTANCE(h.0)), 0)
         };
         println!("Hook with HMODULE: {:?}", hook_hmod);
+    }
+
+    #[test]
+    fn test_gamepad_button_mapping() {
+        assert_eq!(button_to_str(Button::LeftTrigger), Some("LB"));
+        assert_eq!(button_to_str(Button::RightTrigger), Some("RB"));
+        assert_eq!(button_to_str(Button::South), Some("A"));
+        assert_eq!(button_to_str(Button::North), Some("Y"));
+
+        assert_eq!(str_to_button("LB"), Some(Button::LeftTrigger));
+        assert_eq!(str_to_button("RB"), Some(Button::RightTrigger));
+        assert_eq!(str_to_button("lb"), Some(Button::LeftTrigger));
+        assert_eq!(str_to_button("rb"), Some(Button::RightTrigger));
+        assert_eq!(str_to_button("LT"), Some(Button::LeftTrigger2));
+        assert_eq!(str_to_button("RT"), Some(Button::RightTrigger2));
+        assert_eq!(str_to_button("A"), Some(Button::South));
+        assert_eq!(str_to_button("B"), Some(Button::East));
     }
 }
 

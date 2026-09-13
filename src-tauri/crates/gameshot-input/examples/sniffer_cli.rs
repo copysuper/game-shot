@@ -25,11 +25,7 @@ fn main() {
     let (sender, receiver) = unbounded::<InputEvent>();
 
     // 默认监听 Xbox Share 键
-    let initial_trigger = TriggerKey::Gamepad {
-        name: "Xbox Share".to_string(),
-        byte_offset: 12,
-        bit_mask: 0x08,
-    };
+    let initial_trigger = TriggerKey::xbox_share();
 
     let sniffer = InputSniffer::start(initial_trigger, sender);
 

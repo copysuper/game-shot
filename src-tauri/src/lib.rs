@@ -114,6 +114,7 @@ pub fn run() {
             modules::config::commands::reset_config,
             modules::capture::commands::trigger_capture,
             modules::capture::commands::get_recent_captures,
+            modules::capture::commands::get_display_info,
             modules::input::commands::start_recording_shortcut,
             modules::input::commands::cancel_recording_shortcut,
             modules::input::commands::set_shortcut,

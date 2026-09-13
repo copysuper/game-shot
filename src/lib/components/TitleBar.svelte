@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { invoke } from "@tauri-apps/api/core";
   import { AVAILABLE_THEMES, themeManager } from "$lib/theme";
+  import { getDisplayInfo } from "$lib/api/capture";
+  import type { DisplayInfo } from "$lib/api/types";
   import {
     Camera,
     Minus,
@@ -18,8 +21,23 @@
   let { currentTheme = "dark", onThemeChange }: { currentTheme?: string; onThemeChange?: (theme: string) => void } = $props();
 
   let isDropdownOpen = $state(false);
+  let displayInfo = $state<DisplayInfo | null>(null);
 
   const appWindow = getCurrentWindow();
+
+  async function refreshDisplayInfo() {
+    try {
+      displayInfo = await getDisplayInfo();
+    } catch (e) {
+      console.error("获取显示器硬件信息失败:", e);
+    }
+  }
+
+  onMount(() => {
+    refreshDisplayInfo();
+    const interval = setInterval(refreshDisplayInfo, 4000);
+    return () => clearInterval(interval);
+  });
 
   async function minimize() {
     try {
@@ -55,7 +73,31 @@
       <Camera size={14} class="stroke-[2.5]" />
     </div>
     <span class="font-semibold tracking-wider text-[13px] text-[var(--text-primary)] pointer-events-none">GameShot</span>
-    <span class="text-[10px] px-1.5 py-0.5 rounded badge-tag font-mono font-medium pointer-events-none">HDR PRO</span>
+
+    <!-- 动态实时 HDR / SDR 硬件色彩空间状态胶囊 -->
+    {#if displayInfo}
+      {#if displayInfo.is_hdr}
+        <span
+          class="text-[10px] px-2 py-0.5 rounded font-mono font-medium bg-amber-500/20 text-amber-300 border border-amber-500/30 shadow-[0_0_8px_rgba(245,158,11,0.2)] pointer-events-none flex items-center space-x-1"
+          title={`当前显示器: ${displayInfo.monitor_name} (${displayInfo.color_space_name}, ${displayInfo.bits_per_color}-bit)`}
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+          <span>HDR ({displayInfo.bits_per_color}-bit)</span>
+        </span>
+      {:else}
+        <span
+          class="text-[10px] px-2 py-0.5 rounded font-mono font-medium bg-sky-500/15 text-sky-300 border border-sky-500/25 pointer-events-none flex items-center space-x-1"
+          title={`当前显示器: ${displayInfo.monitor_name} (${displayInfo.color_space_name}, ${displayInfo.bits_per_color}-bit)`}
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
+          <span>SDR ({displayInfo.bits_per_color}-bit)</span>
+        </span>
+      {/if}
+    {:else}
+      <span class="text-[10px] px-1.5 py-0.5 rounded badge-tag font-mono font-medium pointer-events-none">
+        检测中...
+      </span>
+    {/if}
   </div>
 
   <!-- 右侧：多主题切换与窗口操作控制 -->
@@ -106,10 +148,10 @@
       {/if}
     </div>
 
-    <!-- 最小化按钮 (Windows 规范：48px 宽满高无缝矩形，悬浮与点击范围 100% 吻合) -->
+    <!-- 最小化按钮 (Windows 规范：48px 宽满高无缝矩形，深色模式高对比度悬浮高亮) -->
     <button
       onclick={minimize}
-      class="flex items-center justify-center w-12 h-full hover:bg-[var(--text-primary)]/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+      class="flex items-center justify-center w-12 h-full hover:bg-white/15 active:bg-white/25 text-[var(--text-secondary)] hover:text-white transition-colors cursor-pointer"
       title="最小化"
     >
       <Minus size={14} />

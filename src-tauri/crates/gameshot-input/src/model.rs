@@ -6,14 +6,19 @@ use serde::{Deserialize, Serialize};
 pub enum TriggerKey {
     /// 键盘按键 (如 "F12", "PrintScreen", "Ctrl+Shift+S")
     Keyboard(String),
-    /// 手柄物理按键 (如 Xbox Share 键、背键)
+    /// 手柄物理按键或组合键 (如 Xbox Share 键、LB+RB 组合键)
     Gamepad {
-        /// 人类可读名称 (如 "Xbox Share", "Gamepad Byte #12 [Bit 0x08]")
+        /// 人类可读名称 (如 "Xbox Share", "LB + RB")
         name: String,
-        /// HID 原始报文中的字节偏移
+        /// HID 原始报文中的字节偏移 (兼容原有配置与底层物理 Share 键)
+        #[serde(default)]
         byte_offset: usize,
         /// 触发该按键的电平掩码 (Bit mask)
+        #[serde(default)]
         bit_mask: u8,
+        /// 多按键联动列表 (如 ["LB", "RB"])
+        #[serde(default)]
+        buttons: Vec<String>,
     },
 }
 
@@ -24,6 +29,7 @@ impl Default for TriggerKey {
             name: "Xbox Share".to_string(),
             byte_offset: 12,
             bit_mask: 0x08,
+            buttons: Vec::new(),
         }
     }
 }
@@ -53,6 +59,17 @@ impl TriggerKey {
             name: "Xbox Share".to_string(),
             byte_offset: 12,
             bit_mask: 0x08,
+            buttons: Vec::new(),
+        }
+    }
+
+    /// 构造标准手柄组合键 (如 LB + RB)
+    pub fn gamepad_combo(name: &str, buttons: Vec<&str>) -> Self {
+        TriggerKey::Gamepad {
+            name: name.to_string(),
+            byte_offset: 0,
+            bit_mask: 0,
+            buttons: buttons.into_iter().map(|s| s.to_string()).collect(),
         }
     }
 }
@@ -110,6 +127,12 @@ mod tests {
         let json_gp = serde_json::to_string(&gp).unwrap();
         let deserialized_gp: TriggerKey = serde_json::from_str(&json_gp).unwrap();
         assert_eq!(gp, deserialized_gp);
+
+        let combo = TriggerKey::gamepad_combo("LB + RB", vec!["LB", "RB"]);
+        assert_eq!(combo.display_name(), "🎮 LB + RB");
+        let json_combo = serde_json::to_string(&combo).unwrap();
+        let deserialized_combo: TriggerKey = serde_json::from_str(&json_combo).unwrap();
+        assert_eq!(combo, deserialized_combo);
     }
 }
 

@@ -61,6 +61,18 @@ pub enum TonemapAlgorithm {
     Linear,
 }
 
+/// 物理显示器实时硬件状态
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct DisplayInfo {
+    pub is_hdr: bool,
+    pub color_space: u32,
+    pub color_space_name: String,
+    pub bits_per_color: u32,
+    pub width: u32,
+    pub height: u32,
+    pub monitor_name: String,
+}
+
 impl Default for TonemapAlgorithm {
     fn default() -> Self {
         TonemapAlgorithm::AgX

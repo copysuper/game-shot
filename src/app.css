@@ -3,6 +3,23 @@
 @layer base {
   :root {
     --transition-theme: background-color 0.25s cubic-bezier(0.4, 0, 0.2, 1), color 0.25s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    --bg-base: #0a0e17;
+    --bg-surface: #111827;
+    --bg-card: rgba(17, 24, 39, 0.75);
+    --bg-card-hover: rgba(31, 41, 55, 0.85);
+    --bg-acrylic: rgba(10, 14, 23, 0.82);
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-active: rgba(56, 189, 248, 0.5);
+    --text-primary: #f8fafc;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+    --accent-primary: #0284c7;
+    --accent-hover: #0369a1;
+    --accent-glow: rgba(56, 189, 248, 0.3);
+    --accent-tag: rgba(2, 132, 199, 0.2);
+    --accent-text: #38bdf8;
+    --input-bg: rgba(15, 23, 42, 0.65);
+    --code-bg: rgba(15, 23, 42, 0.8);
   }
 
   /* 🌙 深色主题 (Dark Theme) */
