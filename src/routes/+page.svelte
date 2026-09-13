@@ -20,6 +20,7 @@
   } from "$lib/api/input";
   import {
     openCaptureFolder,
+    openLogFolder,
     openFileInViewer,
     openGameBarSettings,
     selectDirectory,
@@ -32,6 +33,7 @@
     Gamepad2,
     Keyboard,
     FolderOpen,
+    FileText,
     Sparkles,
     Loader2,
     CheckCircle2
@@ -300,6 +302,15 @@
         >
           <FolderOpen size={14} class="text-sky-400" />
           <span>打开截图文件夹</span>
+        </button>
+
+        <button
+          onclick={() => openLogFolder()}
+          class="flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors cursor-pointer"
+          title="在资源管理器中定位运行日志文件 (gameshot.log)"
+        >
+          <FileText size={14} class="text-amber-400" />
+          <span>查看运行日志</span>
         </button>
       </div>
 

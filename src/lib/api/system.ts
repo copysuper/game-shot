@@ -6,6 +6,10 @@ export async function openCaptureFolder(): Promise<void> {
   await invoke("open_capture_folder");
 }
 
+export async function openLogFolder(): Promise<void> {
+  await invoke("open_log_folder");
+}
+
 export async function openFileInViewer(filePath: string): Promise<void> {
   await invoke("open_file_in_viewer", { filePath });
 }

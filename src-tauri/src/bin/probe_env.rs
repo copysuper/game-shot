@@ -80,6 +80,22 @@ fn probe_dxgi() -> Result<String, String> {
                 .trim_matches('\0')
                 .to_string();
             let vram_mb = desc.DedicatedVideoMemory / (1024 * 1024);
+
+            use windows::Win32::Graphics::Dxgi::IDXGIOutput6;
+            let mut out_idx = 0;
+            while let Ok(out) = adapter.EnumOutputs(out_idx) {
+                if let Ok(out6) = out.cast::<IDXGIOutput6>() {
+                    if let Ok(desc1) = out6.GetDesc1() {
+                        let dev_name = String::from_utf16_lossy(&desc1.DeviceName).trim_matches('\0').to_string();
+                        println!(
+                            "     📺 Output #{}: {} | Attached={} | BitsPerColor={} | ColorSpace={:?} | MaxLuminance={}",
+                            out_idx, dev_name, desc1.AttachedToDesktop.as_bool(), desc1.BitsPerColor, desc1.ColorSpace, desc1.MaxLuminance
+                        );
+                    }
+                }
+                out_idx += 1;
+            }
+
             Ok(format!("{} (独立显存: {} MB)", name, vram_mb))
         } else {
             Err("未获取到 D3D11 Device 指针".into())

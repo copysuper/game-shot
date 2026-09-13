@@ -47,7 +47,7 @@
 </script>
 
 <header
-  class="acrylic-bar flex items-center justify-between h-10 px-3 select-none relative z-50 text-xs"
+  class="acrylic-bar flex items-center justify-between h-10 pl-3 pr-0 select-none relative z-50 text-xs"
 >
   <!-- 左侧与中间区域：应用图标与名称 (可安全拖拽窗口) -->
   <div data-tauri-drag-region class="flex items-center space-x-2 flex-1 h-full cursor-default">
@@ -59,13 +59,13 @@
   </div>
 
   <!-- 右侧：多主题切换与窗口操作控制 -->
-  <div class="flex items-center space-x-1">
+  <div class="flex items-center h-full">
     <!-- 主题选择下拉框 -->
-    <div class="relative">
+    <div class="relative mr-2">
       <button
         onclick={() => (isDropdownOpen = !isDropdownOpen)}
         title="切换外观主题"
-        class="flex items-center space-x-1.5 px-2 py-1 rounded hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+        class="flex items-center space-x-1.5 px-2 py-1 rounded hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
       >
         <Palette size={13} />
         <span class="text-[11px]">主题</span>
@@ -88,7 +88,7 @@
           {#each AVAILABLE_THEMES as theme}
             <button
               onclick={() => selectTheme(theme.id)}
-              class="flex items-center justify-between w-full px-2.5 py-1.5 rounded text-left transition-colors hover:bg-white/10 {currentTheme === theme.id ? 'text-[var(--accent-text)] font-medium bg-white/5' : 'text-[var(--text-secondary)]'}"
+              class="flex items-center justify-between w-full px-2.5 py-1.5 rounded text-left transition-colors hover:bg-white/10 cursor-pointer {currentTheme === theme.id ? 'text-[var(--accent-text)] font-medium bg-white/5' : 'text-[var(--text-secondary)]'}"
             >
               <div class="flex items-center space-x-2">
                 <span
@@ -106,22 +106,22 @@
       {/if}
     </div>
 
-    <!-- 最小化按钮 -->
+    <!-- 最小化按钮 (Windows 规范：48px 宽满高无缝矩形，悬浮与点击范围 100% 吻合) -->
     <button
       onclick={minimize}
-      class="flex items-center justify-center w-8 h-7 rounded hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+      class="flex items-center justify-center w-12 h-full hover:bg-[var(--text-primary)]/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
       title="最小化"
     >
-      <Minus size={13} />
+      <Minus size={14} />
     </button>
 
-    <!-- 关闭按钮 (支持最小化到托盘) -->
+    <!-- 关闭按钮 (Windows 规范：48px 宽满高贴角，标准红底白字) -->
     <button
       onclick={close}
-      class="flex items-center justify-center w-8 h-7 rounded hover:bg-red-500 hover:text-white text-[var(--text-secondary)] transition-colors"
+      class="flex items-center justify-center w-12 h-full hover:bg-[#e81123] hover:text-white text-[var(--text-secondary)] transition-colors cursor-pointer"
       title="关闭 (托盘常驻)"
     >
-      <X size={13} />
+      <X size={14} />
     </button>
   </div>
 </header>

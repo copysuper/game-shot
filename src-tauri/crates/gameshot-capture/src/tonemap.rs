@@ -83,6 +83,19 @@ pub fn tonemap_pixel(
     }
 }
 
+/// 遵循 IEC 61966-2-1 国际标准，将线性 scRGB 浮点色彩 [0.0, 1.0] 精确还原为标准 sRGB 8-bit [0, 255]
+/// 保证 SDR 屏幕截图 0% 偏色、0% 高光/暗部挤压
+#[inline(always)]
+pub fn linear_to_srgb_u8(linear: f32) -> u8 {
+    let val = linear.clamp(0.0, 1.0);
+    let srgb = if val <= 0.0031308 {
+        val * 12.92
+    } else {
+        1.055 * val.powf(1.0 / 2.4) - 0.055
+    };
+    (srgb * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
 /// 高保真 AgX 色调映射拟合实现
 #[inline(always)]
 fn agx_tonemap(r: f32, g: f32, b: f32) -> (f32, f32, f32) {

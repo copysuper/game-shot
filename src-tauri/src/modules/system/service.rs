@@ -36,6 +36,17 @@ impl SystemService {
         Ok(())
     }
 
+    /// 在资源管理器中直接定位日志文件夹
+    pub fn open_log_folder(&self) -> Result<(), String> {
+        let log_dir = dirs::data_local_dir()
+            .map(|d| d.join("GameShot").join("logs"))
+            .unwrap_or_else(|| std::path::PathBuf::from("logs"));
+        if !log_dir.exists() {
+            let _ = std::fs::create_dir_all(&log_dir);
+        }
+        self.open_folder(&log_dir.to_string_lossy())
+    }
+
     /// 在默认看图软件中打开指定图片文件
     pub fn open_file(&self, file_path: &str) -> Result<(), String> {
         info!("🖼️ [SystemService] 正在打开图片文件: {}", file_path);

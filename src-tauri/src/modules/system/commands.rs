@@ -14,6 +14,14 @@ pub async fn open_capture_folder(
     system_service.open_folder(&save_dir)
 }
 
+/// 打开系统运行日志所在文件夹
+#[tauri::command]
+pub async fn open_log_folder(
+    system_service: State<'_, SystemService>,
+) -> Result<(), String> {
+    system_service.open_log_folder()
+}
+
 /// 打开指定的文件
 #[tauri::command]
 pub async fn open_file_in_viewer(

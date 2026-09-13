@@ -2,10 +2,13 @@
 
 use std::time::{Duration, Instant};
 use tracing::debug;
-use windows::core::w;
+use std::sync::LazyLock;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, HGDIOBJ};
-use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
+use windows::Win32::Media::Audio::{
+    PlaySoundW, SND_ASYNC, SND_FILENAME, SND_MEMORY, SND_NODEFAULT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetSystemMetrics,
     PeekMessageW, RegisterClassW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow,
@@ -15,14 +18,80 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_POPUP,
 };
 
-/// 异步播放系统快门声
+/// 全局缓存的合成机械快门 WAV 音频字节流 (双帘幕拟真喀嗒声，3.5KB，零外部依赖)
+static SHUTTER_WAV: LazyLock<Vec<u8>> = LazyLock::new(generate_camera_shutter_wav);
+
+/// 生成 16-bit 22050Hz 单声道经典机械相机快门声 (前帘开启+后帘闭合)
+fn generate_camera_shutter_wav() -> Vec<u8> {
+    let sample_rate = 22050u32;
+    let total_samples = (sample_rate as f32 * 0.09) as usize; // 90ms
+    let mut pcm: Vec<i16> = Vec::with_capacity(total_samples);
+
+    for i in 0..total_samples {
+        let t = i as f32 / sample_rate as f32;
+        let mut sample = 0.0f32;
+
+        // 第 1 声：前帘开启轻脆爆裂 (0 ~ 25ms)
+        if t < 0.025 {
+            let env = (-t * 180.0).exp();
+            let tone = (2.0 * std::f32::consts::PI * 1800.0 * t).sin()
+                + 0.5 * (2.0 * std::f32::consts::PI * 3200.0 * t).sin();
+            sample += tone * env * 24000.0;
+        }
+
+        // 第 2 声：后帘闭合沉稳回击 (35 ~ 80ms)
+        if (0.035..0.080).contains(&t) {
+            let dt = t - 0.035;
+            let env = (-dt * 140.0).exp();
+            let tone = (2.0 * std::f32::consts::PI * 1200.0 * dt).sin()
+                + 0.6 * (2.0 * std::f32::consts::PI * 2400.0 * dt).sin();
+            sample += tone * env * 28000.0;
+        }
+
+        let clamped = sample.clamp(-32767.0, 32767.0) as i16;
+        pcm.push(clamped);
+    }
+
+    let data_len = (pcm.len() * 2) as u32;
+    let riff_len = 36 + data_len;
+    let mut wav = Vec::with_capacity(44 + data_len as usize);
+
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&riff_len.to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+
+    for s in pcm {
+        wav.extend_from_slice(&s.to_le_bytes());
+    }
+
+    wav
+}
+
+/// 异步播放系统机械快门音效 (内存极速解码播放，毫秒级响应)
 pub fn play_shutter_sound(_volume_percent: u8) {
     unsafe {
-        // 使用 Windows 内置 SnapShot / Camera 快门音效别名
-        let res = PlaySoundW(w!("SnapShot"), None, SND_ASYNC | SND_NODEFAULT | SND_ALIAS);
+        let wav = &*SHUTTER_WAV;
+        let res = PlaySoundW(
+            PCWSTR(wav.as_ptr() as *const u16),
+            None,
+            SND_ASYNC | SND_MEMORY,
+        );
         if !res.as_bool() {
-            // 回退到通用提示音
-            let _ = PlaySoundW(w!("SystemNotification"), None, SND_ASYNC | SND_NODEFAULT | SND_ALIAS);
+            // 若内存音频异常，无缝降级至 Windows 原生点击音
+            let _ = PlaySoundW(
+                w!("C:\\Windows\\Media\\Windows Navigation Start.wav"),
+                None,
+                SND_ASYNC | SND_FILENAME | SND_NODEFAULT,
+            );
         }
     }
 }
