@@ -4,13 +4,10 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "DXGI Desktop Duplication, AgX tone mapping, and 10-bit HDR AVIF/SDR encoder for GameShot"
+description = "DXGI Desktop Duplication, extensible Pipeline image encoding for GameShot"
 
 [dependencies]
 windows.workspace = true
-rav1e.workspace = true
-ravif.workspace = true
-avif-serialize.workspace = true
 image.workspace = true
 serde.workspace = true
 tracing.workspace = true

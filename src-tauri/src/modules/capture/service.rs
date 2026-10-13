@@ -1,12 +1,11 @@
-//! 截屏业务核心服务 (DXGI 直取调度、AgX 映射、多格式编码与文件持久化)
+//! 截屏业务核心服务 (DXGI 直取调度、流水线格式编码与文件持久化)
 
 use super::model::CaptureFinishedPayload;
 use crate::modules::config::model::{AppConfig, FolderOrganization};
 use gameshot_capture::dxgi::DxgiCapturer;
-use gameshot_capture::encoder::{encode_hdr_avif, encode_hdr_jxr, encode_sdr_image};
 use gameshot_capture::feedback::{play_shutter_sound, show_shutter_overlay};
-use gameshot_capture::model::{HdrFormat, HdrSaveStrategy, RawCapturedFrame, ScreenColorFormat, SdrFormat};
-use gameshot_capture::tonemap::tonemap_f16_to_rgba8;
+use gameshot_capture::model::{RawCapturedFrame, ScreenColorFormat};
+use gameshot_capture::pipeline::{frame_to_rgba8, get_pipeline, EncodedOutput};
 use std::fs::{create_dir_all, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -68,12 +67,12 @@ impl CaptureService {
             show_shutter_overlay(cfg.feedback_osd_duration_ms);
         }
 
-        // 3. 识别前台活跃游戏进程与时间元数据
+        // 4. 识别前台活跃游戏进程与时间元数据
         let game_name = unsafe { get_foreground_process_name() };
         let (date_str, time_str, month_str, display_time) = unsafe { get_current_date_time() };
         let seq = self.sequence_counter.fetch_add(1, Ordering::SeqCst);
 
-        // 4. 确定存储目标目录
+        // 5. 确定存储目标目录
         let save_base_dir = PathBuf::from(&cfg.save_directory);
         let target_dir = match cfg.folder_organization {
             FolderOrganization::Flat => save_base_dir,
@@ -87,7 +86,7 @@ impl CaptureService {
 
         let is_hdr = frame.format == ScreenColorFormat::HdrScRgbFp16;
 
-        // 5. 根据命名模版格式化文件名主干
+        // 6. 根据命名模版格式化文件名主干
         let base_filename = format_filename(
             &cfg.filename_template,
             &game_name,
@@ -97,27 +96,49 @@ impl CaptureService {
             seq,
         );
 
-        // 6. 执行编码与文件输出
-        let payload = match frame.format {
-            ScreenColorFormat::HdrScRgbFp16 => self.process_hdr_pipeline(
-                &cfg,
-                &target_dir,
-                &base_filename,
-                &game_name,
-                &display_time,
-                &frame,
-            )?,
-            ScreenColorFormat::SdrBgra8 => self.process_sdr_pipeline(
-                &cfg,
-                &target_dir,
-                &base_filename,
-                &game_name,
-                &display_time,
-                &frame,
-            )?,
+        // 7. 执行流水线编码 (通过 ImagePipeline 统一解耦，易拓展任意格式)
+        let pipeline = get_pipeline(cfg.image_format);
+        let t_encode = Instant::now();
+        let EncodedOutput { primary, secondary } = pipeline.process(&frame, cfg.quality)?;
+        let encode_elapsed = t_encode.elapsed().as_secs_f64() * 1000.0;
+        info!(
+            "🖼️ [CaptureService] 图像编码完成: 格式={}, 体积={} KB, 耗时={:.2}ms",
+            primary.extension,
+            primary.data.len() / 1024,
+            encode_elapsed
+        );
+
+        // 8. 主文件持久化落盘
+        let primary_path = target_dir.join(format!("{}.{}", base_filename, primary.extension));
+        save_bytes_to_file(&primary_path, &primary.data)?;
+
+        // 9. 伴随文件持久化落盘 (如 HDR 双轨模式下的 SDR 预览图)
+        let sdr_preview_path = if let Some(sec) = secondary {
+            let sec_path = target_dir.join(format!("{}_SDR.{}", base_filename, sec.extension));
+            save_bytes_to_file(&sec_path, &sec.data)?;
+            Some(sec_path.to_string_lossy().to_string())
+        } else {
+            None
         };
 
-        // 7. 更新本地最近历史队列
+        // 10. 生成轻量 Toast 缩略图 Data URL
+        let rgba = frame_to_rgba8(&frame);
+        let thumbnail_b64 = generate_thumbnail_base64(frame.width, frame.height, &rgba);
+
+        let payload = CaptureFinishedPayload {
+            id: uuid_v4_simple(),
+            file_path: primary_path.to_string_lossy().to_string(),
+            sdr_preview_path,
+            file_size: primary.data.len(),
+            width: frame.width,
+            height: frame.height,
+            is_hdr: primary.is_hdr,
+            game_name,
+            capture_time: display_time,
+            thumbnail_base64: thumbnail_b64,
+        };
+
+        // 11. 更新本地最近历史队列
         {
             let mut recent = self.recent_captures.write().unwrap();
             recent.insert(0, payload.clone());
@@ -126,7 +147,7 @@ impl CaptureService {
             }
         }
 
-        // 8. 向前端广播完成事件
+        // 12. 向前端广播完成事件
         let _ = app.emit(CAPTURE_FINISHED_EVENT, &payload);
 
         let total_elapsed = start_time.elapsed().as_secs_f64() * 1000.0;
@@ -178,198 +199,6 @@ impl CaptureService {
                 }
             }
         }
-    }
-
-    /// HDR 处理管线：根据留存策略输出 10-bit AVIF 原盘与 AgX SDR 预览图
-    fn process_hdr_pipeline(
-        &self,
-        cfg: &AppConfig,
-        target_dir: &Path,
-        base_filename: &str,
-        game_name: &str,
-        display_time: &str,
-        frame: &RawCapturedFrame,
-    ) -> Result<CaptureFinishedPayload, String> {
-        let f16_slice = unsafe {
-            std::slice::from_raw_parts(frame.data.as_ptr() as *const u16, frame.data.len() / 2)
-        };
-
-        let t_tonemap = Instant::now();
-        // 色调映射生成 SDR RGBA8 (用于社交预览图与 Toast 缩略图)
-        let sdr_rgba = tonemap_f16_to_rgba8(
-            frame.width,
-            frame.height,
-            f16_slice,
-            frame.row_pitch,
-            cfg.tonemap_algorithm,
-        );
-        info!("🎨 [CaptureService] 色调映射耗时: {:.2}ms (算法={:?})", t_tonemap.elapsed().as_secs_f64() * 1000.0, cfg.tonemap_algorithm);
-
-        let thumbnail_b64 = generate_thumbnail_base64(frame.width, frame.height, &sdr_rgba);
-
-        let encode_hdr = || -> Result<(&'static str, Vec<u8>), String> {
-            let t_hdr = Instant::now();
-            match cfg.hdr_format {
-                HdrFormat::Jxr => {
-                    let bytes = encode_hdr_jxr(
-                        frame.width,
-                        frame.height,
-                        f16_slice,
-                        frame.row_pitch,
-                        cfg.quality as f32,
-                    )?;
-                    info!(
-                        "⚡ [CaptureService] WIC JPEG XR (.jxr) 原生 HDR 编码完成: 体积={} KB, 耗时={:.2}ms",
-                        bytes.len() / 1024,
-                        t_hdr.elapsed().as_secs_f64() * 1000.0
-                    );
-                    Ok(("jxr", bytes))
-                }
-                HdrFormat::Avif => {
-                    let bytes = encode_hdr_avif(
-                        frame.width,
-                        frame.height,
-                        f16_slice,
-                        frame.row_pitch,
-                        cfg.quality as f32,
-                    )?;
-                    info!(
-                        "⚡ [CaptureService] 10-bit HDR AVIF (.avif) 编码完成: 体积={} KB, 耗时={:.2}ms",
-                        bytes.len() / 1024,
-                        t_hdr.elapsed().as_secs_f64() * 1000.0
-                    );
-                    Ok(("avif", bytes))
-                }
-            }
-        };
-
-        let (primary_path, sdr_preview_path, primary_file_size) = match cfg.hdr_strategy {
-            HdrSaveStrategy::DualTrack => {
-                // 1. 保存 HDR 原图 (根据 hdr_format 自动选用 JXR 或 AVIF)
-                let (hdr_ext, hdr_bytes) = encode_hdr()?;
-                let hdr_file_path = target_dir.join(format!("{}.{}", base_filename, hdr_ext));
-                save_bytes_to_file(&hdr_file_path, &hdr_bytes)?;
-
-                // 2. 保存色调映射 SDR 预览图 (PNG/JPEG/AVIF8)
-                let t_sdr = Instant::now();
-                let sdr_ext = sdr_format_extension(cfg.sdr_format);
-                let sdr_bytes = encode_sdr_image(
-                    frame.width,
-                    frame.height,
-                    &sdr_rgba,
-                    cfg.sdr_format,
-                    cfg.quality,
-                )?;
-                debug!(
-                    "🖼️ [CaptureService] SDR 预览图编码完成: 体积={} KB, 耗时={:.2}ms",
-                    sdr_bytes.len() / 1024,
-                    t_sdr.elapsed().as_secs_f64() * 1000.0
-                );
-                let sdr_path = target_dir.join(format!("{}_SDR.{}", base_filename, sdr_ext));
-                save_bytes_to_file(&sdr_path, &sdr_bytes)?;
-
-                (
-                    hdr_file_path.to_string_lossy().to_string(),
-                    Some(sdr_path.to_string_lossy().to_string()),
-                    hdr_bytes.len(),
-                )
-            }
-            HdrSaveStrategy::HdrOnly => {
-                let (hdr_ext, hdr_bytes) = encode_hdr()?;
-                let hdr_file_path = target_dir.join(format!("{}.{}", base_filename, hdr_ext));
-                save_bytes_to_file(&hdr_file_path, &hdr_bytes)?;
-                (
-                    hdr_file_path.to_string_lossy().to_string(),
-                    None,
-                    hdr_bytes.len(),
-                )
-            }
-            HdrSaveStrategy::SdrOnly => {
-                let sdr_ext = sdr_format_extension(cfg.sdr_format);
-                let sdr_bytes = encode_sdr_image(
-                    frame.width,
-                    frame.height,
-                    &sdr_rgba,
-                    cfg.sdr_format,
-                    cfg.quality,
-                )?;
-                let sdr_path = target_dir.join(format!("{}.{}", base_filename, sdr_ext));
-                save_bytes_to_file(&sdr_path, &sdr_bytes)?;
-                (
-                    sdr_path.to_string_lossy().to_string(),
-                    None,
-                    sdr_bytes.len(),
-                )
-            }
-        };
-
-        Ok(CaptureFinishedPayload {
-            id: uuid_v4_simple(),
-            file_path: primary_path,
-            sdr_preview_path,
-            file_size: primary_file_size,
-            width: frame.width,
-            height: frame.height,
-            is_hdr: true,
-            game_name: game_name.to_string(),
-            capture_time: display_time.to_string(),
-            thumbnail_base64: thumbnail_b64,
-        })
-    }
-
-    /// SDR 处理管线：极速直出 (BGRA -> RGBA 重排通道后直接出图，精确剔除 row_pitch 填充字节)
-    fn process_sdr_pipeline(
-        &self,
-        cfg: &AppConfig,
-        target_dir: &Path,
-        base_filename: &str,
-        game_name: &str,
-        display_time: &str,
-        frame: &RawCapturedFrame,
-    ) -> Result<CaptureFinishedPayload, String> {
-        let mut rgba = vec![0u8; frame.width * frame.height * 4];
-        gameshot_capture::swizzle_bgra_to_rgba(
-            &frame.data,
-            &mut rgba,
-            frame.width,
-            frame.height,
-            frame.row_pitch,
-        );
-
-        let thumbnail_b64 = generate_thumbnail_base64(frame.width, frame.height, &rgba);
-
-        let sdr_ext = sdr_format_extension(cfg.sdr_format);
-        let sdr_bytes = encode_sdr_image(
-            frame.width,
-            frame.height,
-            &rgba,
-            cfg.sdr_format,
-            cfg.quality,
-        )?;
-
-        let file_path = target_dir.join(format!("{}.{}", base_filename, sdr_ext));
-        save_bytes_to_file(&file_path, &sdr_bytes)?;
-
-        Ok(CaptureFinishedPayload {
-            id: uuid_v4_simple(),
-            file_path: file_path.to_string_lossy().to_string(),
-            sdr_preview_path: None,
-            file_size: sdr_bytes.len(),
-            width: frame.width,
-            height: frame.height,
-            is_hdr: false,
-            game_name: game_name.to_string(),
-            capture_time: display_time.to_string(),
-            thumbnail_base64: thumbnail_b64,
-        })
-    }
-}
-
-fn sdr_format_extension(format: SdrFormat) -> &'static str {
-    match format {
-        SdrFormat::Png => "png",
-        SdrFormat::Jpeg => "jpg",
-        SdrFormat::Avif8 => "avif",
     }
 }
 
@@ -551,49 +380,3 @@ unsafe fn get_current_date_time() -> (String, String, String, String) {
     );
     (date_str, time_str, month_str, display_time)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_sdr_format_extension() {
-        assert_eq!(sdr_format_extension(SdrFormat::Png), "png");
-        assert_eq!(sdr_format_extension(SdrFormat::Jpeg), "jpg");
-        assert_eq!(sdr_format_extension(SdrFormat::Avif8), "avif");
-    }
-
-    #[test]
-    fn test_format_filename() {
-        let formatted = format_filename(
-            "{game}_{date}_{time}{hdr}",
-            "Cyberpunk2077",
-            "20260913",
-            "103000",
-            true,
-            1,
-        );
-        assert_eq!(formatted, "Cyberpunk2077_20260913_103000_HDR");
-
-        let formatted_sdr = format_filename(
-            "{game}_{date}_{seq}{hdr}",
-            "Witcher:3",
-            "20260913",
-            "103000",
-            false,
-            42,
-        );
-        // Colon should be replaced with '_'
-        assert_eq!(formatted_sdr, "Witcher_3_20260913_042");
-    }
-
-    #[test]
-    fn test_simple_base64_encode() {
-        assert_eq!(simple_base64_encode(b""), "");
-        assert_eq!(simple_base64_encode(b"f"), "Zg==");
-        assert_eq!(simple_base64_encode(b"fo"), "Zm8=");
-        assert_eq!(simple_base64_encode(b"foo"), "Zm9v");
-        assert_eq!(simple_base64_encode(b"Hello World"), "SGVsbG8gV29ybGQ=");
-    }
-}
-

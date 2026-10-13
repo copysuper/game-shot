@@ -129,6 +129,9 @@ pub fn run() {
             modules::system::commands::get_autostart,
             modules::system::commands::minimize_window,
             modules::system::commands::close_window,
+            modules::system::commands::get_game_dvr_status,
+            modules::system::commands::set_game_dvr_enabled,
+            modules::system::commands::restart_computer,
         ])
         .setup(|app| {
             // 4. 构建系统托盘图标与上下文菜单
@@ -182,6 +185,8 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                     info!("📥 [GameShot] 拦截窗口关闭事件，已隐藏至系统托盘");
+                    let system_service = window.state::<SystemService>();
+                    system_service.trim_memory_working_set_async();
                 } else {
                     info!("🚪 [GameShot] 用户触发窗口关闭 (配置为关闭软件)，正在退出应用程序...");
                     window.app_handle().exit(0);

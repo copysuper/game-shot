@@ -29,3 +29,16 @@ export async function setAutostart(enable: boolean): Promise<void> {
 export async function getAutostart(): Promise<boolean> {
   return await invoke<boolean>("get_autostart");
 }
+
+export async function getGameDvrStatus(): Promise<boolean> {
+  return await invoke<boolean>("get_game_dvr_status");
+}
+
+export async function setGameDvrEnabled(enable: boolean): Promise<void> {
+  await invoke("set_game_dvr_enabled", { enable });
+}
+
+export async function restartComputer(): Promise<void> {
+  await invoke("restart_computer");
+}
+

@@ -4,13 +4,26 @@ use std::path::Path;
 use std::process::Command;
 use tracing::info;
 use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
+    RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_SZ,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA,
 };
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const APP_NAME: PCWSTR = w!("GameShot");
+
+const GAMEDVR_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR");
+const GAMECONFIGSTORE_KEY: PCWSTR = w!("System\\GameConfigStore");
+const APP_CAPTURE_ENABLED: PCWSTR = w!("AppCaptureEnabled");
+const GAMEDVR_ENABLED: PCWSTR = w!("GameDVR_Enabled");
 
 /// 系统服务
 #[derive(Clone, Default)]
@@ -138,4 +151,190 @@ impl SystemService {
             query.is_ok() && data_size > 0
         }
     }
+
+    /// 查询 Windows GameDVR / AppCaptureEnabled 状态
+    /// 返回 true 表示已启用 (默认)，false 表示已禁用
+    pub fn get_game_dvr_status(&self) -> Result<bool, String> {
+        unsafe {
+            let mut key = Default::default();
+            let status = RegOpenKeyExW(HKEY_CURRENT_USER, GAMEDVR_KEY, Some(0), KEY_READ, &mut key);
+            if status.is_err() {
+                return Ok(true);
+            }
+            let mut val: u32 = 1;
+            let mut data_size = std::mem::size_of::<u32>() as u32;
+            let mut val_type = Default::default();
+            let query = RegQueryValueExW(
+                key,
+                APP_CAPTURE_ENABLED,
+                None,
+                Some(&mut val_type),
+                Some(&mut val as *mut u32 as *mut u8),
+                Some(&mut data_size),
+            );
+            let _ = RegCloseKey(key);
+            if query.is_err() {
+                Ok(true)
+            } else {
+                Ok(val != 0)
+            }
+        }
+    }
+
+    /// 设置 Windows GameDVR (AppCaptureEnabled 和 GameDVR_Enabled)
+    pub fn set_game_dvr_enabled(&self, enable: bool) -> Result<(), String> {
+        let dword_val: u32 = if enable { 1 } else { 0 };
+        unsafe {
+            // 1. 设置 HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR\AppCaptureEnabled
+            let mut key = Default::default();
+            let status = RegCreateKeyW(
+                HKEY_CURRENT_USER,
+                GAMEDVR_KEY,
+                &mut key,
+            );
+            if status.is_err() {
+                return Err(format!("打开或创建 GameDVR 注册表项失败: {:?}", status));
+            }
+            let set_res = RegSetValueExW(
+                key,
+                APP_CAPTURE_ENABLED,
+                Some(0),
+                REG_DWORD,
+                Some(&dword_val.to_ne_bytes()),
+            );
+            let _ = RegCloseKey(key);
+            if set_res.is_err() {
+                return Err(format!("写入 AppCaptureEnabled 失败: {:?}", set_res));
+            }
+
+            // 2. 设置 HKCU\System\GameConfigStore\GameDVR_Enabled
+            let mut key2 = Default::default();
+            let status2 = RegCreateKeyW(
+                HKEY_CURRENT_USER,
+                GAMECONFIGSTORE_KEY,
+                &mut key2,
+            );
+            if status2.is_ok() {
+                let _ = RegSetValueExW(
+                    key2,
+                    GAMEDVR_ENABLED,
+                    Some(0),
+                    REG_DWORD,
+                    Some(&dword_val.to_ne_bytes()),
+                );
+                let _ = RegCloseKey(key2);
+            }
+        }
+        info!("✅ [SystemService] 已将 Windows GameDVR 录屏/截图状态设置为: {}", enable);
+        Ok(())
+    }
+
+    /// 立即重启计算机
+    pub fn restart_computer(&self) -> Result<(), String> {
+        info!("🔄 [SystemService] 正在执行系统重启...");
+        Command::new("shutdown.exe")
+            .args(["/r", "/t", "0"])
+            .spawn()
+            .map_err(|e| format!("调起系统重启失败: {:?}", e))?;
+        Ok(())
+    }
+
+    /// 异步深度修剪宿主及所有关联 WebView2 子进程与孙进程的物理工作集内存 (轻量延迟等待 Chromium 静止)
+    pub fn trim_memory_working_set_async(&self) {
+        std::thread::spawn(|| {
+            // 轻量等待 600ms，让 Chromium / WebView2 完成隐藏动画与离屏资源归拢
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            Self::trim_memory_working_set();
+        });
+    }
+
+    /// 执行 Windows 原生 EmptyWorkingSet，级联修剪宿主进程与所有 WebView2 后代进程 (Browser / GPU / Renderer / Utility)
+    pub fn trim_memory_working_set() {
+        unsafe {
+            let current_pid = GetCurrentProcessId();
+
+            // 1. 修剪主进程 (GameShot 宿主)
+            let _ = EmptyWorkingSet(GetCurrentProcess());
+
+            // 2. 递归级联收集所有后代子进程 (包括直接子进程 Browser 以及间接孙进程 Renderer/GPU/Network)
+            let descendant_pids = collect_all_descendant_pids(current_pid);
+            let mut trimmed_count = 0;
+
+            for pid in descendant_pids {
+                if let Ok(child_handle) = OpenProcess(
+                    PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA,
+                    false,
+                    pid,
+                ) {
+                    if !child_handle.is_invalid() {
+                        let _ = EmptyWorkingSet(child_handle);
+                        let _ = CloseHandle(child_handle);
+                        trimmed_count += 1;
+                    }
+                }
+            }
+
+            info!(
+                "🧹 [MemoryTrimmer] 已深度清理主进程与 {} 个 WebView2 级联子进程 (含渲染器/GPU/实用工具) 的物理工作集内存",
+                trimmed_count
+            );
+        }
+    }
 }
+
+/// 递归级联收集以 root_pid 为根的所有后代子进程 PID (解决 Chromium 多进程架构下渲染进程等属于孙进程的问题)
+fn collect_all_descendant_pids(root_pid: u32) -> Vec<u32> {
+    use std::collections::HashSet;
+    let mut family_pids = HashSet::new();
+    family_pids.insert(root_pid);
+
+    let mut all_descendants = Vec::new();
+
+    // 多轮扫描直到没有新产生的后代进程 (一般 2~3 轮遍历即可完整覆盖子代、孙代进程)
+    loop {
+        let mut found_new = false;
+        unsafe {
+            if let Ok(handle) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+                if !handle.is_invalid() {
+                    let mut entry = PROCESSENTRY32W {
+                        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                        ..Default::default()
+                    };
+
+                    if Process32FirstW(handle, &mut entry).is_ok() {
+                        loop {
+                            if family_pids.contains(&entry.th32ParentProcessID)
+                                && !family_pids.contains(&entry.th32ProcessID)
+                            {
+                                family_pids.insert(entry.th32ProcessID);
+                                all_descendants.push(entry.th32ProcessID);
+                                found_new = true;
+                            }
+                            if Process32NextW(handle, &mut entry).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    let _ = CloseHandle(handle);
+                }
+            }
+        }
+
+        if !found_new {
+            break;
+        }
+    }
+
+    all_descendants
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_trim_memory_working_set() {
+        SystemService::trim_memory_working_set();
+    }
+}
+

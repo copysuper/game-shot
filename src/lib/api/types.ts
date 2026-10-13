@@ -1,10 +1,9 @@
 //! 前端强类型模型定义
 
 export type FolderOrganization = "Flat" | "Month" | "Game";
-export type SdrFormat = "Png" | "Jpeg" | "Avif8";
-export type HdrFormat = "Jxr" | "Avif";
-export type HdrSaveStrategy = "DualTrack" | "HdrOnly" | "SdrOnly";
-export type TonemapAlgorithm = "GameBar" | "Dice" | "Bt2408" | "Aces" | "AgX" | "Reinhard" | "Linear";
+
+/// 截图输出格式 (易拓展架构: Png, Jpeg; 架构预留 UltraHdr, HdrDualTrack)
+export type ImageFormat = "Png" | "Jpeg";
 
 export type TriggerKey =
   | {
@@ -35,11 +34,8 @@ export interface AppConfig {
   save_directory: string;
   folder_organization: FolderOrganization;
   filename_template: string;
-  sdr_format: SdrFormat;
-  hdr_format: HdrFormat;
+  image_format: ImageFormat;
   quality: number;
-  hdr_strategy: HdrSaveStrategy;
-  tonemap_algorithm: TonemapAlgorithm;
   feedback_sound: boolean;
   feedback_sound_volume: number;
   feedback_osd: boolean;

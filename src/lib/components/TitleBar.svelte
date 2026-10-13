@@ -43,19 +43,23 @@
 
   onMount(() => {
     refreshDisplayInfo();
-    // 基础心跳轮询 (2秒快速自适应)
-    const interval = setInterval(refreshDisplayInfo, 2000);
+
+    // 窗口重新切回前台时按需同步一次
+    const handleFocus = () => {
+      refreshDisplayInfo();
+    };
+    window.addEventListener("focus", handleFocus);
 
     let unlistenDisplayChanged: (() => void) | null = null;
     onDisplayChanged(() => {
-      // 0ms 实时响应 Windows HDR 快捷键 (Win+Alt+B) 广播
+      // 0ms 实时响应 Windows HDR 快捷键 (Win+Alt+B) 广播 (WM_DISPLAYCHANGE)
       refreshDisplayInfo();
     }).then((unlisten) => {
       unlistenDisplayChanged = unlisten;
     });
 
     return () => {
-      clearInterval(interval);
+      window.removeEventListener("focus", handleFocus);
       if (unlistenDisplayChanged) {
         unlistenDisplayChanged();
       }
@@ -88,10 +92,20 @@
 </script>
 
 <header
-  class="acrylic-bar flex items-center justify-between h-10 pl-3 pr-0 select-none relative z-50 text-xs"
+  data-tauri-drag-region
+  class="acrylic-bar flex items-center justify-between h-10 pl-3 pr-0 select-none relative z-50 text-xs cursor-default"
 >
   <!-- 左侧与中间区域：应用图标与名称 (可安全拖拽窗口) -->
-  <div data-tauri-drag-region class="flex items-center space-x-2 flex-1 h-full cursor-default">
+  <div
+    data-tauri-drag-region
+    role="presentation"
+    onmousedown={(e) => {
+      if (e.buttons === 1) {
+        appWindow.startDragging();
+      }
+    }}
+    class="flex items-center space-x-2 flex-1 h-full cursor-default"
+  >
     <div class="flex items-center justify-center w-6 h-6 rounded-md bg-sky-500/20 text-sky-500 dark:text-sky-400 border border-sky-500/30 pointer-events-none">
       <Camera size={14} class="stroke-[2.5]" />
     </div>
@@ -104,7 +118,7 @@
           class="text-[10px] px-2 py-0.5 rounded font-mono font-medium tag-amber pointer-events-none flex items-center space-x-1"
           title={`当前主显示器: ${displayInfo.monitor_name} (${displayInfo.color_space_name}, ${displayInfo.bits_per_color}-bit)`}
         >
-          <span class="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400 animate-pulse"></span>
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400"></span>
           <span>HDR ({displayInfo.bits_per_color}-bit)</span>
         </span>
       {:else}
