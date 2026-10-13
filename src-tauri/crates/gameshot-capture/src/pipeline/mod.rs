@@ -1,22 +1,24 @@
 //! 图像输出管线架构 (Pipeline Pattern)
 //!
 //! 采用策略模式与流水线架构解耦图像格式。
-//! 任何新图像格式（如 Ultra HDR 单文件增益图、HDR 双轨、WebP 等）
+//! 任何新图像格式（如 Ultra HDR 单文件增益图、HDR 双轨、WebP、AVIF、JXR 等）
 //! 只需实现 `ImagePipeline` 特质，即可无缝注册接入，无需修改核心截屏业务逻辑。
 
 pub mod convert;
 pub mod jpeg;
 pub mod png;
+pub mod ultra_hdr;
 
-use crate::model::{ImageFormat, RawCapturedFrame};
+use crate::model::{HdrFormat, RawCapturedFrame, SdrFormat};
 pub use convert::frame_to_rgba8;
 pub use jpeg::JpegPipeline;
 pub use png::PngPipeline;
+pub use ultra_hdr::UltraHdrPipeline;
 
 /// 单个编码生成的文件产物
 #[derive(Clone, Debug)]
 pub struct EncodedFile {
-    /// 文件后缀名 (不含点，例如 "png", "jpg", "avif")
+    /// 文件后缀名 (不含点，例如 "png", "jpg", "avif", "jxr")
     pub extension: &'static str,
     /// 编码后的二进制数据
     pub data: Vec<u8>,
@@ -54,16 +56,32 @@ pub trait ImagePipeline: Send + Sync {
     fn process(&self, frame: &RawCapturedFrame, quality: u8) -> Result<EncodedOutput, String>;
 }
 
-/// 根据配置的图像格式获取对应的处理流水线实例
-///
-/// 🌟 架构扩展说明：
-/// 后续增加 Ultra HDR 单文件增益图 或 HDR 双轨时，只需：
-/// 1. 新建 `pipeline/ultra_hdr.rs`，实现 `ImagePipeline`；
-/// 2. 在 `ImageFormat` 枚举追加对应项；
-/// 3. 在本函数中追加 `match` 分支即可无缝接入！
-pub fn get_pipeline(format: ImageFormat) -> Box<dyn ImagePipeline> {
+/// 获取 SDR 环境下的图像处理流水线
+pub fn get_sdr_pipeline(format: SdrFormat) -> Box<dyn ImagePipeline> {
     match format {
-        ImageFormat::Png => Box::new(PngPipeline),
-        ImageFormat::Jpeg => Box::new(JpegPipeline),
+        SdrFormat::Png => Box::new(PngPipeline),
+        SdrFormat::Jpeg => Box::new(JpegPipeline),
     }
+}
+
+/// 获取 HDR 环境下的原盘处理流水线
+pub fn get_hdr_pipeline(format: HdrFormat) -> Box<dyn ImagePipeline> {
+    match format {
+        HdrFormat::UltraHdr => Box::new(UltraHdrPipeline),
+        HdrFormat::Avif => {
+            // 预留 AVIF 扩展槽位：目前平滑降级至 Ultra HDR 单文件，未来接入原生 10-bit AVIF 编码器
+            tracing::warn!("⚠️ AVIF 正在演进中，当前平滑回退至 Ultra HDR 编码输出");
+            Box::new(UltraHdrPipeline)
+        }
+        HdrFormat::Jxr => {
+            // 预留 JXR 扩展槽位：目前平滑降级至 Ultra HDR 单文件，未来接入 Windows 原生 WIC JXR 编码器
+            tracing::warn!("⚠️ JXR 正在演进中，当前平滑回退至 Ultra HDR 编码输出");
+            Box::new(UltraHdrPipeline)
+        }
+    }
+}
+
+/// 向后兼容的快速获取流水线接口 (默认走 SDR)
+pub fn get_pipeline(format: SdrFormat) -> Box<dyn ImagePipeline> {
+    get_sdr_pipeline(format)
 }

@@ -1,5 +1,12 @@
 <script lang="ts">
-  import type { AppConfig, CaptureFinishedPayload, FolderOrganization, ImageFormat } from "$lib/api/types";
+  import type {
+    AppConfig,
+    CaptureFinishedPayload,
+    FolderOrganization,
+    HdrFormat,
+    HdrMode,
+    SdrFormat,
+  } from "$lib/api/types";
   import StorageSettings from "$lib/components/StorageSettings.svelte";
   import NamingTemplateSettings from "$lib/components/NamingTemplateSettings.svelte";
   import QualitySettings from "$lib/components/QualitySettings.svelte";
@@ -13,7 +20,9 @@
     onSelectDirectory,
     onChangeFolderOrganization,
     onChangeNamingTemplate,
-    onChangeImageFormat,
+    onChangeSdrFormat,
+    onChangeHdrMode,
+    onChangeHdrFormat,
     onChangeQuality,
     onToggleSound,
     onChangeSoundVolume,
@@ -30,7 +39,9 @@
     onSelectDirectory: () => void;
     onChangeFolderOrganization: (org: FolderOrganization) => void;
     onChangeNamingTemplate: (tmpl: string) => void;
-    onChangeImageFormat: (fmt: ImageFormat) => void;
+    onChangeSdrFormat: (fmt: SdrFormat) => void;
+    onChangeHdrMode: (mode: HdrMode) => void;
+    onChangeHdrFormat: (fmt: HdrFormat) => void;
     onChangeQuality: (q: number) => void;
     onToggleSound: (en: boolean) => void;
     onChangeSoundVolume: (v: number) => void;
@@ -61,11 +72,15 @@
     onChangeTemplate={onChangeNamingTemplate}
   />
 
-  <!-- 3. 图片格式与画质偏好 (Quality & Extensible Format) -->
+  <!-- 3. 图片格式与画质偏好 (Quality & SDR/HDR Policy) -->
   <QualitySettings
-    imageFormat={config.image_format}
+    sdrFormat={config.sdr_format}
+    hdrMode={config.hdr_mode}
+    hdrFormat={config.hdr_format}
     quality={config.quality}
-    onChangeImageFormat={onChangeImageFormat}
+    onChangeSdrFormat={onChangeSdrFormat}
+    onChangeHdrMode={onChangeHdrMode}
+    onChangeHdrFormat={onChangeHdrFormat}
     onChangeQuality={onChangeQuality}
   />
 

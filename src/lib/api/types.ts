@@ -2,8 +2,17 @@
 
 export type FolderOrganization = "Flat" | "Month" | "Game";
 
-/// 截图输出格式 (易拓展架构: Png, Jpeg; 架构预留 UltraHdr, HdrDualTrack)
-export type ImageFormat = "Png" | "Jpeg";
+/// SDR 基础图像输出格式
+export type SdrFormat = "Png" | "Jpeg";
+
+/// HDR 环境输出规则
+export type HdrMode = "DualTrack" | "HdrOnly" | "SdrOnly";
+
+/// HDR 图像原盘保存格式
+export type HdrFormat = "UltraHdr" | "Avif" | "Jxr";
+
+/// 向后兼容类型别名 (等价于 SdrFormat)
+export type ImageFormat = SdrFormat;
 
 export type TriggerKey =
   | {
@@ -34,7 +43,9 @@ export interface AppConfig {
   save_directory: string;
   folder_organization: FolderOrganization;
   filename_template: string;
-  image_format: ImageFormat;
+  sdr_format: SdrFormat;
+  hdr_mode: HdrMode;
+  hdr_format: HdrFormat;
   quality: number;
   feedback_sound: boolean;
   feedback_sound_volume: number;
@@ -45,6 +56,7 @@ export interface AppConfig {
   close_to_tray: boolean;
   autostart: boolean;
   silent_autostart: boolean;
+  image_format?: SdrFormat;
 }
 
 export interface CaptureFinishedPayload {

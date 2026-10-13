@@ -1,8 +1,20 @@
 //! 系统全局配置数据模型 (零硬编码架构基础)
 
-use gameshot_capture::model::ImageFormat;
+use gameshot_capture::model::{HdrFormat, HdrMode, SdrFormat};
 use gameshot_input::model::TriggerKey;
 use serde::{Deserialize, Serialize};
+
+fn default_sdr_format() -> SdrFormat {
+    SdrFormat::Png
+}
+
+fn default_hdr_mode() -> HdrMode {
+    HdrMode::DualTrack
+}
+
+fn default_hdr_format() -> HdrFormat {
+    HdrFormat::UltraHdr
+}
 
 /// 文件夹归档方式
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,8 +43,18 @@ pub struct AppConfig {
     /// 文件名命名模版 (支持 {game}, {date}, {time}, {timestamp}, {seq}, {hdr})
     pub filename_template: String,
 
-    /// 截图文件输出格式 (易拓展架构: Png, Jpeg; 架构预留 UltraHdr, HdrDualTrack)
-    pub image_format: ImageFormat,
+    /// SDR 基础图像输出格式 (Png, Jpeg; 别名支持平滑迁移老配置的 image_format)
+    #[serde(default = "default_sdr_format", alias = "image_format")]
+    pub sdr_format: SdrFormat,
+
+    /// HDR 环境输出规则 (DualTrack 双轨, HdrOnly 仅原盘, SdrOnly 仅SDR)
+    #[serde(default = "default_hdr_mode")]
+    pub hdr_mode: HdrMode,
+
+    /// HDR 原盘保存格式 (UltraHdr 单文件增益图, 预留 Avif, Jxr)
+    #[serde(default = "default_hdr_format")]
+    pub hdr_format: HdrFormat,
+
     /// 压缩质量 (1 ~ 100)
     pub quality: u8,
 
@@ -68,7 +90,9 @@ impl Default for AppConfig {
             save_directory: default_dir,
             folder_organization: FolderOrganization::Flat,
             filename_template: "{game}_{date}_{time}{hdr}".to_string(),
-            image_format: ImageFormat::Png,
+            sdr_format: SdrFormat::Png,
+            hdr_mode: HdrMode::DualTrack,
+            hdr_format: HdrFormat::UltraHdr,
             quality: 90,
             feedback_sound: true,
             feedback_sound_volume: 100,
@@ -92,7 +116,9 @@ mod tests {
         let config = AppConfig::default();
         assert_eq!(config.folder_organization, FolderOrganization::Flat);
         assert_eq!(config.filename_template, "{game}_{date}_{time}{hdr}");
-        assert_eq!(config.image_format, ImageFormat::Png);
+        assert_eq!(config.sdr_format, SdrFormat::Png);
+        assert_eq!(config.hdr_mode, HdrMode::DualTrack);
+        assert_eq!(config.hdr_format, HdrFormat::UltraHdr);
         assert_eq!(config.quality, 90);
         assert!(config.feedback_sound);
         assert!(config.feedback_osd);
@@ -106,12 +132,43 @@ mod tests {
         let mut config = AppConfig::default();
         config.theme = "cyberpunk".to_string();
         config.folder_organization = FolderOrganization::Month;
-        config.image_format = ImageFormat::Jpeg;
+        config.sdr_format = SdrFormat::Jpeg;
+        config.hdr_mode = HdrMode::HdrOnly;
+        config.hdr_format = HdrFormat::UltraHdr;
         config.quality = 95;
         config.shortcut = TriggerKey::f12();
 
         let json = serde_json::to_string_pretty(&config).unwrap();
         let deserialized: AppConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(config, deserialized);
+    }
+
+    #[test]
+    fn test_app_config_backward_compatibility() {
+        // 模拟升级前的老版本配置 (包含 image_format，缺少 sdr_format/hdr_mode/hdr_format)
+        let legacy_json = r#"{
+            "save_directory": "C:\\Captures",
+            "folder_organization": "Flat",
+            "filename_template": "{game}_{date}",
+            "image_format": "Jpeg",
+            "quality": 85,
+            "feedback_sound": true,
+            "feedback_sound_volume": 100,
+            "feedback_osd": true,
+            "feedback_osd_duration_ms": 80,
+            "shortcut": {
+                "type": "Keyboard",
+                "value": "F12"
+            },
+            "theme": "dark",
+            "close_to_tray": true,
+            "autostart": false,
+            "silent_autostart": false
+        }"#;
+
+        let cfg: AppConfig = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(cfg.sdr_format, SdrFormat::Jpeg);
+        assert_eq!(cfg.hdr_mode, HdrMode::DualTrack);
+        assert_eq!(cfg.hdr_format, HdrFormat::UltraHdr);
     }
 }

@@ -251,7 +251,9 @@
           onSelectDirectory={handleSelectDirectory}
           onChangeFolderOrganization={(org) => config && persistConfig({ ...config, folder_organization: org })}
           onChangeNamingTemplate={(tmpl) => config && persistConfig({ ...config, filename_template: tmpl })}
-          onChangeImageFormat={(fmt) => config && persistConfig({ ...config, image_format: fmt })}
+          onChangeSdrFormat={(fmt) => config && persistConfig({ ...config, sdr_format: fmt })}
+          onChangeHdrMode={(mode) => config && persistConfig({ ...config, hdr_mode: mode })}
+          onChangeHdrFormat={(fmt) => config && persistConfig({ ...config, hdr_format: fmt })}
           onChangeQuality={(q) => config && persistConfig({ ...config, quality: q })}
           onToggleSound={(en) => config && persistConfig({ ...config, feedback_sound: en })}
           onChangeSoundVolume={(v) => config && persistConfig({ ...config, feedback_sound_volume: v })}

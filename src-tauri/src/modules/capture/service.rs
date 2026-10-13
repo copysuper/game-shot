@@ -4,8 +4,8 @@ use super::model::CaptureFinishedPayload;
 use crate::modules::config::model::{AppConfig, FolderOrganization};
 use gameshot_capture::dxgi::DxgiCapturer;
 use gameshot_capture::feedback::{play_shutter_sound, show_shutter_overlay};
-use gameshot_capture::model::{RawCapturedFrame, ScreenColorFormat};
-use gameshot_capture::pipeline::{frame_to_rgba8, get_pipeline, EncodedOutput};
+use gameshot_capture::model::{HdrMode, RawCapturedFrame, ScreenColorFormat};
+use gameshot_capture::pipeline::{frame_to_rgba8, get_hdr_pipeline, get_sdr_pipeline, EncodedOutput};
 use std::fs::{create_dir_all, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -96,15 +96,42 @@ impl CaptureService {
             seq,
         );
 
-        // 7. 执行流水线编码 (通过 ImagePipeline 统一解耦，易拓展任意格式)
-        let pipeline = get_pipeline(cfg.image_format);
+        // 7. 执行流水线编码 (SDR/HDR 两层分流，支持双轨输出、仅原盘与仅SDR)
         let t_encode = Instant::now();
-        let EncodedOutput { primary, secondary } = pipeline.process(&frame, cfg.quality)?;
+        let EncodedOutput { primary, secondary } = match frame.format {
+            ScreenColorFormat::SdrBgra8 => {
+                let pipeline = get_sdr_pipeline(cfg.sdr_format);
+                pipeline.process(&frame, cfg.quality)?
+            }
+            ScreenColorFormat::HdrScRgbFp16 => match cfg.hdr_mode {
+                HdrMode::SdrOnly => {
+                    let pipeline = get_sdr_pipeline(cfg.sdr_format);
+                    pipeline.process(&frame, cfg.quality)?
+                }
+                HdrMode::HdrOnly => {
+                    let pipeline = get_hdr_pipeline(cfg.hdr_format);
+                    pipeline.process(&frame, cfg.quality)?
+                }
+                HdrMode::DualTrack => {
+                    let hdr_pipeline = get_hdr_pipeline(cfg.hdr_format);
+                    let hdr_out = hdr_pipeline.process(&frame, cfg.quality)?;
+
+                    let sdr_pipeline = get_sdr_pipeline(cfg.sdr_format);
+                    let sdr_out = sdr_pipeline.process(&frame, cfg.quality)?;
+
+                    EncodedOutput {
+                        primary: hdr_out.primary,
+                        secondary: Some(sdr_out.primary),
+                    }
+                }
+            },
+        };
         let encode_elapsed = t_encode.elapsed().as_secs_f64() * 1000.0;
         info!(
-            "🖼️ [CaptureService] 图像编码完成: 格式={}, 体积={} KB, 耗时={:.2}ms",
+            "🖼️ [CaptureService] 图像编码完成: 主轨格式={}, 体积={} KB, 双轨伴随={}, 耗时={:.2}ms",
             primary.extension,
             primary.data.len() / 1024,
+            secondary.is_some(),
             encode_elapsed
         );
 
