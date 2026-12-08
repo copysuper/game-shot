@@ -1278,7 +1278,7 @@ dependencies = [
 
 [[package]]
 name = "game-shot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "gameshot-capture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "rayon",
@@ -1314,7 +1314,7 @@ dependencies = [
 
 [[package]]
 name = "gameshot-input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
  "gilrs",
