@@ -279,3 +279,24 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 4. **Step 4: 装配回 `src-tauri`**
    - 在 `src-tauri/Cargo.toml` 中引入本地依赖：`gameshot-input.workspace = true`；
    - 在 `src-tauri/src/modules/` 下各领域模块中挂载调用，保持 `lib.rs` 极简装配。
+
+---
+
+## 📦 10. 版本号同步与 GitHub Actions 发布规范 (Release & Versioning)
+
+每次升级版本号或执行发版任务时，AI **必须**严格遵守以下同步与发布流程：
+
+### 10.1 三处版本号强一致约束
+发版前必须将以下 3 个文件中的版本号同步修改为完全一致的 SemVer（如 `0.2.0`），并与即将推送的 Git Tag（`v0.2.0` 去掉前缀 `v`）保持一致：
+1. `package.json` 中的 `"version"`（前端工程元信息）；
+2. `src-tauri/Cargo.toml` 中 `[workspace.package]` 下的 `version`（决定 Windows `.exe` 文件属性版本及所有子 Crate 继承版本；如修改后 `src-tauri/Cargo.lock` 有变更需一并提交）；
+3. `src-tauri/tauri.conf.json` 中的 `"version"`（决定 NSIS/MSI/便携版产物命名、Windows 已安装应用版本及 Tauri 运行时 `getVersion()`）。
+
+### 10.2 自动打包与发版流程
+* **CI 检查**：推送或 PR 到 `main` 时，`.github/workflows/ci.yml` 自动在 `windows-latest` 上执行 `pnpm check`、`pnpm build` 与 `cargo test --manifest-path src-tauri/Cargo.toml --workspace`。
+* **正式发版**：确认三处版本号已提交并推送到 `main` 后，打上对应 Tag 并推送（如 `git tag v0.2.0 && git push origin v0.2.0`），`.github/workflows/release.yml` 将自动构建并发布 GitHub Release，产出：
+  * NSIS 安装包（`*-setup.exe`）
+  * MSI 安装包（`*.msi`）
+  * 便携免安装版（`*-portable.zip`）
+  * 校验文件（`SHA256SUMS.txt`）
+* **预发布与试打包**：Tag 含连字符（如 `v0.2.0-beta.1`）会自动标记为 GitHub Prerelease；仅需验证打包不发 Release 时，可在 GitHub Actions 页面手动触发 `Release` 工作流并留空 `release_tag`。

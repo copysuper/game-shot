@@ -1,0 +1,143 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '可选：填写 Tag 名（如 v0.1.0）以同时创建 GitHub Release；留空则仅构建并上传 Actions 产物'
+        required: false
+        default: ''
+        type: string
+      draft:
+        description: '将创建的 GitHub Release 标记为草稿（仅在填写 release_tag 时生效）'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Package (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Svelte type check
+        run: pnpm check
+
+      - name: Build Tauri Windows installers (NSIS & MSI)
+        run: pnpm tauri build --bundles nsis,msi
+
+      - name: Collect installers, create portable zip, and generate SHA256SUMS
+        id: package
+        shell: pwsh
+        env:
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $tauriConf = Get-Content -Raw -Path 'src-tauri/tauri.conf.json' | ConvertFrom-Json
+          $productName = $tauriConf.productName
+          $version = $tauriConf.version
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "product_name=$productName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $env:GITHUB_REF_NAME
+          } elseif ($env:INPUT_RELEASE_TAG) {
+            $env:INPUT_RELEASE_TAG.Trim()
+          } else {
+            ''
+          }
+
+          if ($tag -and ($tag.TrimStart('v') -ne $version)) {
+            Write-Host "::warning::Release tag ($tag) does not match src-tauri/tauri.conf.json version ($version)."
+          }
+
+          $outDir = 'release-assets'
+          if (Test-Path $outDir) {
+            Remove-Item -Recurse -Force $outDir
+          }
+          New-Item -ItemType Directory -Path $outDir | Out-Null
+
+          $nsisFiles = Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis' -Filter '*.exe' -File -ErrorAction SilentlyContinue
+          if (-not $nsisFiles) {
+            throw 'No NSIS installer (.exe) found under src-tauri/target/release/bundle/nsis'
+          }
+          foreach ($file in $nsisFiles) {
+            Copy-Item -Path $file.FullName -Destination $outDir
+          }
+
+          $msiFiles = Get-ChildItem -Path 'src-tauri/target/release/bundle/msi' -Filter '*.msi' -File -ErrorAction SilentlyContinue
+          if (-not $msiFiles) {
+            throw 'No MSI installer (.msi) found under src-tauri/target/release/bundle/msi'
+          }
+          foreach ($file in $msiFiles) {
+            Copy-Item -Path $file.FullName -Destination $outDir
+          }
+
+          $portableExe = Join-Path 'src-tauri/target/release' "$productName.exe"
+          if (-not (Test-Path $portableExe)) {
+            throw "Standalone executable not found: $portableExe"
+          }
+          $portableZip = Join-Path $outDir "${productName}_${version}_x64-portable.zip"
+          Compress-Archive -Path $portableExe -DestinationPath $portableZip -Force
+
+          $checksumLines = Get-ChildItem -Path $outDir -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $checksumLines | Set-Content -Path (Join-Path $outDir 'SHA256SUMS.txt') -Encoding utf8NoBOM
+
+          Write-Host 'Packaged release assets:'
+          Get-ChildItem -Path $outDir -File | Sort-Object Name | Format-Table Name, Length -AutoSize
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.product_name }}-windows-${{ steps.package.outputs.version }}
+          path: release-assets/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag }}
+          name: GameShot ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag }}
+          draft: ${{ !startsWith(github.ref, 'refs/tags/') && inputs.draft == true }}
+          prerelease: ${{ contains(startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag, '-') }}
+          generate_release_notes: true
+          files: release-assets/*
