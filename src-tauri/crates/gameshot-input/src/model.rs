@@ -81,6 +81,8 @@ pub enum InputEvent {
     TriggerFired(TriggerKey),
     /// 录制模式下捕获到了用户按下的按键
     KeyRecorded(TriggerKey),
+    /// 录制模式下用户按下 Esc 取消了录制
+    RecordingCancelled,
     /// 手柄等输入设备连接状态变化
     DeviceStatusChanged {
         connected: bool,

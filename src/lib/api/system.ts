@@ -22,8 +22,8 @@ export async function selectDirectory(): Promise<string | null> {
   return await invoke<string | null>("select_directory");
 }
 
-export async function setAutostart(enable: boolean): Promise<void> {
-  await invoke("set_autostart", { enable });
+export async function setAutostart(enable: boolean, silent: boolean = false): Promise<void> {
+  await invoke("set_autostart", { enable, silent });
 }
 
 export async function getAutostart(): Promise<boolean> {
@@ -38,7 +38,10 @@ export async function setGameDvrEnabled(enable: boolean): Promise<void> {
   await invoke("set_game_dvr_enabled", { enable });
 }
 
-export async function restartComputer(): Promise<void> {
-  await invoke("restart_computer");
+export async function minimizeWindow(): Promise<void> {
+  await invoke("minimize_window");
 }
 
+export async function closeWindow(): Promise<void> {
+  await invoke("close_window");
+}

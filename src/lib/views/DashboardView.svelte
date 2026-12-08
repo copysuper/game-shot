@@ -1,7 +1,9 @@
 <script lang="ts">
-  import type { AppConfig, CaptureFinishedPayload, TriggerKey } from "$lib/api/types";
   import ShortcutCard from "$lib/components/ShortcutCard.svelte";
-  import { openCaptureFolder, openLogFolder, openFileInViewer } from "$lib/api/system";
+  import { getThumbnailUrl } from "$lib/api/capture";
+  import { openCaptureFolder, openLogFolder } from "$lib/api/system";
+  import { appState } from "$lib/stores/appState.svelte";
+  import { shortcutRecorder } from "$lib/stores/shortcutRecorder.svelte";
   import {
     Camera,
     FolderOpen,
@@ -11,35 +13,11 @@
     Loader2,
     Images,
     Maximize2,
-    Calendar,
     HardDrive
   } from "lucide-svelte";
 
-  let {
-    config,
-    recentCaptures,
-    isCapturing,
-    isRecordingKey,
-    deviceStatus,
-    statusMessage,
-    onManualCapture,
-    onStartRecording,
-    onCancelRecording,
-    onSetShortcutPreset,
-    onSelectCaptureForPreview
-  }: {
-    config: AppConfig;
-    recentCaptures: CaptureFinishedPayload[];
-    isCapturing: boolean;
-    isRecordingKey: boolean;
-    deviceStatus: { connected: boolean; name: string };
-    statusMessage: string;
-    onManualCapture: () => void;
-    onStartRecording: () => void;
-    onCancelRecording: () => void;
-    onSetShortcutPreset: (key: TriggerKey) => void;
-    onSelectCaptureForPreview: (capture: CaptureFinishedPayload) => void;
-  } = $props();
+  const config = $derived(appState.config!);
+  const recentCaptures = $derived(appState.recentCaptures);
 </script>
 
 <div class="space-y-5 animate-fade-in">
@@ -57,14 +35,13 @@
       </p>
     </div>
 
-    <!-- 快捷操作按钮组 -->
     <div class="flex items-center space-x-2.5">
       <button
-        onclick={onManualCapture}
-        disabled={isCapturing}
+        onclick={() => appState.handleManualCapture()}
+        disabled={appState.isCapturing}
         class="btn-primary flex items-center space-x-2 px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-sky-500/20"
       >
-        {#if isCapturing}
+        {#if appState.isCapturing}
           <Loader2 size={16} class="animate-spin" />
           <span>正在捕获...</span>
         {:else}
@@ -96,10 +73,11 @@
   <!-- 1. 快捷键配置卡片 -->
   <ShortcutCard
     shortcut={config.shortcut}
-    isRecording={isRecordingKey}
-    onStartRecording={onStartRecording}
-    onCancelRecording={onCancelRecording}
-    onSetPreset={onSetShortcutPreset}
+    isRecording={shortcutRecorder.isRecording}
+    recordingStatusText={shortcutRecorder.recordingStatusText}
+    onStartRecording={() => appState.handleStartRecording()}
+    onCancelRecording={() => shortcutRecorder.cancel(true)}
+    onSetPreset={(preset) => appState.handleSetShortcut(preset)}
   />
 
   <!-- 2. 最近截图快照预览 (最近 4 张) -->
@@ -116,32 +94,32 @@
 
     {#if recentCaptures.length > 0}
       <div class="grid grid-cols-4 gap-3.5">
-        {#each recentCaptures.slice(0, 4) as capture}
+        {#each recentCaptures.slice(0, 4) as capture (capture.id)}
+          {@const thumbSrc = capture.thumbnail_base64 || getThumbnailUrl(capture.file_path)}
           <div
             role="button"
             tabindex="0"
             class="group relative rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-sky-500/50 transition-all cursor-pointer shadow-sm hover:shadow-md"
-            onclick={() => onSelectCaptureForPreview(capture)}
+            onclick={() => (appState.previewCapture = capture)}
             onkeydown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+              if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
-                onSelectCaptureForPreview(capture);
+                appState.previewCapture = capture;
               }
             }}
           >
-            <!-- 缩略图主体 -->
             <div class="aspect-video bg-black/40 overflow-hidden flex items-center justify-center relative">
-              {#if capture.thumbnail_base64}
-                <img
-                  src={capture.thumbnail_base64}
-                  alt={capture.game_name}
-                  class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-              {:else}
-                <Camera size={24} class="text-[var(--text-muted)]" />
+              <img
+                src={thumbSrc}
+                alt={capture.game_name}
+                loading="lazy"
+                class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              />
+              {#if capture.is_hdr}
+                <span class="absolute top-1.5 left-1.5 text-[9px] px-1.5 py-0.5 rounded tag-amber font-mono font-semibold backdrop-blur-sm">
+                  HDR
+                </span>
               {/if}
-
-              <!-- 悬停微浮层 -->
               <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center space-x-2">
                 <span class="p-1.5 rounded-full bg-white/20 text-white backdrop-blur-sm">
                   <Maximize2 size={14} />
@@ -149,7 +127,6 @@
               </div>
             </div>
 
-            <!-- 卡片信息栏 -->
             <div class="p-2.5 space-y-1 bg-[var(--bg-card)]">
               <div class="flex items-center justify-between text-xs">
                 <span class="font-semibold text-[var(--text-primary)] truncate max-w-[120px]">
@@ -182,9 +159,11 @@
   <div class="glass-panel p-4 flex items-center justify-between text-xs">
     <div class="flex items-center space-x-3">
       <div class="flex items-center space-x-1.5 text-[var(--text-secondary)]">
-        <Gamepad2 size={16} class="text-indigo-400" />
+        <Gamepad2 size={16} class={appState.deviceStatus.connected ? "text-emerald-400" : "text-[var(--text-muted)]"} />
         <span class="font-medium">输入设备:</span>
-        <span class="font-mono text-[var(--text-primary)]">{deviceStatus.name}</span>
+        <span class="font-mono {appState.deviceStatus.connected ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}">
+          {appState.deviceStatus.name}
+        </span>
       </div>
 
       <div class="h-3 w-px bg-[var(--border-subtle)]"></div>
@@ -193,14 +172,14 @@
         <HardDrive size={15} class="text-sky-400" />
         <span class="font-medium">存储模式:</span>
         <span class="font-mono text-[var(--text-primary)]">
-          {config.folder_organization === 'Flat' ? '平铺存储' : config.folder_organization === 'Month' ? '按月份归档' : '按游戏归档'}
+          {config.folder_organization === "Flat" ? "平铺存储" : config.folder_organization === "Month" ? "按月份归档" : "按游戏归档"}
         </span>
       </div>
     </div>
 
     <div class="flex items-center space-x-1.5 text-[11px] text-[var(--text-muted)] font-mono">
       <CheckCircle2 size={13} class="text-emerald-400" />
-      <span>{statusMessage}</span>
+      <span>{appState.statusMessage}</span>
     </div>
   </div>
 </div>

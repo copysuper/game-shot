@@ -30,13 +30,12 @@ windows = { version = "0.62", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_LibraryLoader",
     "Win32_System_Com",
-    "Win32_System_Com_StructuredStorage",
     "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_Devices_Display",
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_UI_Shell",
-    "Win32_Graphics_Imaging",
-    "Win32_Graphics_Direct2D",
 ] }
 
 # File Paths
@@ -45,19 +44,16 @@ dirs = "6.0"
 # Gamepad Input
 gilrs = { version = "0.11", default-features = false, features = ["xinput"] }
 
-# Image & HDR Encoding
-rav1e = { version = "0.8", default-features = false, features = ["threading"] }
-ravif = { version = "0.13", default-features = false, features = ["threading"] }
-avif-serialize = "0.8"
+# Image Encoding & Parallel Pixel Processing
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rayon = "1.12"
+base64 = "0.22"
 
-# Serialization & Database
+# Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-rusqlite = { version = "0.40", features = ["bundled"] }
 
-# Concurrency, Async & Channels
-tokio = { version = "1.53", features = ["full"] }
+# Concurrency & Channels
 crossbeam-channel = "0.5"
 
 # Logging & Diagnostics
@@ -78,7 +74,7 @@ default-run = "game-shot"
 
 [lib]
 name = "game_shot_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -89,13 +85,8 @@ tauri-plugin-opener = "2"
 serde.workspace = true
 serde_json.workspace = true
 windows.workspace = true
-gilrs.workspace = true
-rav1e.workspace = true
-ravif.workspace = true
-avif-serialize.workspace = true
 image.workspace = true
-rusqlite.workspace = true
-tokio.workspace = true
+base64.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 crossbeam-channel.workspace = true
@@ -109,12 +100,6 @@ gameshot-capture.workspace = true
 opt-level = 3
 
 [profile.dev.package.gameshot-capture]
-opt-level = 3
-
-[profile.dev.package.game-shot]
-opt-level = 2
-
-[profile.dev.package.rav1e]
 opt-level = 3
 
 [profile.release]

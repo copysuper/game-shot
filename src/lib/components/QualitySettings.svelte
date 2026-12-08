@@ -21,20 +21,20 @@
     onChangeHdrFormat: (format: HdrFormat) => void;
     onChangeQuality: (quality: number) => void;
   } = $props();
+
+  const companionExt = $derived(sdrFormat === "Png" ? "png" : "jpg");
 </script>
 
 <div class="glass-panel p-5 space-y-5">
-  <!-- 标题说明 -->
   <div>
     <h3 class="font-semibold text-sm text-[var(--text-primary)]">图片格式与 HDR 分流策略 (Output Formats & HDR Policy)</h3>
     <p class="text-xs text-[var(--text-secondary)] mt-0.5">
-      针对 SDR 与 HDR 两种显存环境正交解耦配置。支持单文件增益图兼容、双轨并行保存与极速无损直出。
+      针对 SDR 与 HDR 两种显存环境正交解耦配置。支持 Ultra HDR 单文件增益图、双轨并行保存与极速无损直出。
     </p>
   </div>
 
   <!-- 第一行：基础 SDR 输出格式与画质压缩滑块 -->
   <div class="grid grid-cols-2 gap-4">
-    <!-- SDR 输出格式 -->
     <div class="space-y-1.5">
       <div class="text-[11px] font-medium text-[var(--text-secondary)] flex items-center space-x-1">
         <Image size={13} class="text-sky-500" />
@@ -47,7 +47,7 @@
         >
           <div class="flex items-center justify-between">
             <span>PNG</span>
-            {#if sdrFormat === 'Png'}
+            {#if sdrFormat === "Png"}
               <CheckCircle2 size={13} class="text-sky-500" />
             {/if}
           </div>
@@ -60,7 +60,7 @@
         >
           <div class="flex items-center justify-between">
             <span>JPEG</span>
-            {#if sdrFormat === 'Jpeg'}
+            {#if sdrFormat === "Jpeg"}
               <CheckCircle2 size={13} class="text-sky-500" />
             {/if}
           </div>
@@ -72,7 +72,6 @@
       </p>
     </div>
 
-    <!-- 压缩质量滑块 (针对 JPEG / 有损编码) -->
     <div class="space-y-1.5">
       <div class="flex items-center justify-between">
         <label for="quality-slider" class="text-[11px] font-medium text-[var(--text-secondary)] flex items-center space-x-1">
@@ -98,16 +97,15 @@
         <span>100 (近无损)</span>
       </div>
       <p class="text-[10px] text-[var(--text-muted)] mt-1">
-        仅对 JPEG、Ultra HDR 及有损格式生效；PNG 始终自动以纯无损位图直出。
+        仅对 JPEG 与 Ultra HDR 主图生效；PNG 始终以纯无损位图极速直出。
       </p>
     </div>
   </div>
 
   <div class="h-px bg-[var(--border-subtle)] my-2"></div>
 
-  <!-- 第二行：HDR 输出规则 (Mode) 与 HDR 原盘格式 (Format) -->
+  <!-- 第二行：HDR 输出规则与原盘格式 -->
   <div class="space-y-3">
-    <!-- HDR 规则单选组 -->
     <div class="space-y-1.5">
       <div class="text-[11px] font-medium text-[var(--text-secondary)] flex items-center space-x-1">
         <Layers size={13} class="text-amber-500" />
@@ -120,11 +118,11 @@
         >
           <div class="flex items-center justify-between">
             <span>双轨保存</span>
-            {#if hdrMode === 'DualTrack'}
+            {#if hdrMode === "DualTrack"}
               <CheckCircle2 size={13} class="text-sky-500" />
             {/if}
           </div>
-          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">HDR 原盘 + SDR 预览图</div>
+          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">Ultra HDR 原盘 + _SDR 预览</div>
         </button>
 
         <button
@@ -133,7 +131,7 @@
         >
           <div class="flex items-center justify-between">
             <span>仅保留 HDR 原盘</span>
-            {#if hdrMode === 'HdrOnly'}
+            {#if hdrMode === "HdrOnly"}
               <CheckCircle2 size={13} class="text-sky-500" />
             {/if}
           </div>
@@ -146,16 +144,15 @@
         >
           <div class="flex items-center justify-between">
             <span>仅转换为 SDR</span>
-            {#if hdrMode === 'SdrOnly'}
+            {#if hdrMode === "SdrOnly"}
               <CheckCircle2 size={13} class="text-sky-500" />
             {/if}
           </div>
-          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">忽略 HDR 色彩，纯直出</div>
+          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">AgX 色调映射，纯 SDR 出图</div>
         </button>
       </div>
     </div>
 
-    <!-- HDR 原盘格式单选组 (保持自由可选) -->
     <div class="space-y-1.5">
       <div class="text-[11px] font-medium text-[var(--text-secondary)] flex items-center space-x-1">
         <SunMedium size={13} class="text-rose-500" />
@@ -164,70 +161,59 @@
       <div class="grid grid-cols-3 gap-2">
         <button
           onclick={() => onChangeHdrFormat("UltraHdr")}
-          class="px-3 py-2 rounded-lg text-xs font-medium border text-left transition-all cursor-pointer {hdrFormat === 'UltraHdr' ? 'tag-sky font-semibold shadow-sm' : 'interactive-chip'}"
+          class="px-3 py-2 rounded-lg text-xs font-medium border text-left transition-all cursor-pointer {hdrFormat === 'UltraHdr' || hdrFormat === 'Avif' || hdrFormat === 'Jxr' ? 'tag-sky font-semibold shadow-sm' : 'interactive-chip'}"
         >
           <div class="flex items-center justify-between">
             <span>Ultra HDR (.jpg)</span>
-            {#if hdrFormat === 'UltraHdr'}
-              <CheckCircle2 size={13} class="text-sky-500" />
-            {/if}
+            <CheckCircle2 size={13} class="text-sky-500" />
           </div>
-          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">单文件内嵌增益图 (推荐)</div>
+          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">ISO 21496-1 单文件双模增益图</div>
         </button>
 
         <button
-          onclick={() => onChangeHdrFormat("Avif")}
-          class="px-3 py-2 rounded-lg text-xs font-medium border text-left transition-all cursor-pointer {hdrFormat === 'Avif' ? 'tag-sky font-semibold shadow-sm' : 'interactive-chip'}"
+          type="button"
+          disabled
+          title="10-bit AV1 HDR 编码器开发中，敬请期待"
+          class="px-3 py-2 rounded-lg text-xs font-medium border text-left interactive-chip opacity-50 cursor-not-allowed"
         >
           <div class="flex items-center justify-between">
-            <span>AVIF</span>
-            {#if hdrFormat === 'Avif'}
-              <CheckCircle2 size={13} class="text-sky-500" />
-            {/if}
+            <span>AVIF (10-bit)</span>
+            <span class="text-[9px] px-1.5 py-0.5 rounded bg-white/10 font-mono">敬请期待</span>
           </div>
-          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">10-bit AV1 原盘 (预留扩展)</div>
+          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">高压缩比 10-bit PQ 原盘</div>
         </button>
 
         <button
-          onclick={() => onChangeHdrFormat("Jxr")}
-          class="px-3 py-2 rounded-lg text-xs font-medium border text-left transition-all cursor-pointer {hdrFormat === 'Jxr' ? 'tag-sky font-semibold shadow-sm' : 'interactive-chip'}"
+          type="button"
+          disabled
+          title="Windows 原生 WIC JPEG XR 编码器开发中，敬请期待"
+          class="px-3 py-2 rounded-lg text-xs font-medium border text-left interactive-chip opacity-50 cursor-not-allowed"
         >
           <div class="flex items-center justify-between">
             <span>JPEG XR (.jxr)</span>
-            {#if hdrFormat === 'Jxr'}
-              <CheckCircle2 size={13} class="text-sky-500" />
-            {/if}
+            <span class="text-[9px] px-1.5 py-0.5 rounded bg-white/10 font-mono">敬请期待</span>
           </div>
-          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">Windows 原生标准 (预留扩展)</div>
+          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">Windows FP16 原生标准</div>
         </button>
       </div>
     </div>
 
-    <!-- 动态上下文提示说明条 -->
     <div class="p-3 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] flex items-start space-x-2.5">
       <Sparkles size={15} class="text-sky-400 shrink-0 mt-0.5" />
       <div class="space-y-1">
-        {#if hdrMode === 'SdrOnly'}
+        {#if hdrMode === "SdrOnly"}
           <p>
             <strong class="text-[var(--text-secondary)]">当前规则：强制仅转 SDR。</strong>
-            即使显示器输出 HDR 显存帧，截图流水线也会执行线性色彩映射，并直接使用上方所选的 <span class="font-semibold text-sky-400">{sdrFormat}</span> 输出单文件。HDR 原盘格式设定已就绪保存，随时切换生效。
-          </p>
-        {:else if hdrFormat === 'UltraHdr'}
-          <p>
-            <strong class="text-[var(--text-secondary)]">Ultra HDR (.jpg) 特性：</strong>
-            符合 Google / ISO 21496-1 标准。普通相册打开呈现清晰 SDR；在支持 HDR 的屏幕或 Chrome/Edge 浏览器中自动激发真实峰值高光。
-            {#if hdrMode === 'DualTrack'}
-              当前开启了<strong>双轨保存</strong>，系统将额外产出一份独立的 <span class="font-semibold text-sky-400">_{sdrFormat}.{sdrFormat === 'Png' ? 'png' : 'jpg'}</span> 伴随预览图。
-            {/if}
+            即使显示器处于 HDR 模式，管线也会读取系统 SDR 白点并用 AgX 色调映射，直接输出单份
+            <span class="font-semibold text-[var(--accent-text)]">{sdrFormat}</span> 文件。
           </p>
         {:else}
           <p>
-            <strong class="text-[var(--text-secondary)]">高保真 HDR 归档模式：</strong>
-            已选定 {hdrFormat} 作为高动态主轨。
-            {#if hdrMode === 'DualTrack'}
-              同时将自动生成一份 <span class="font-semibold text-sky-400">_{sdrFormat}.{sdrFormat === 'Png' ? 'png' : 'jpg'}</span> SDR 伴随预览图，方便无需 HDR 映射支持的平台秒级预览。
-            {:else}
-              将仅生成单个原盘文件，体积精简专注收藏。
+            <strong class="text-[var(--text-secondary)]">Ultra HDR (.jpg) 特性：</strong>
+            内置完整 MPF 索引与独立 hdrgm 增益图。普通软件兼容打开呈现 AgX SDR；在 HDR 屏幕（Chrome/Edge/系统相册）自动激发峰值高光。
+            {#if hdrMode === "DualTrack"}
+              开启<strong>双轨保存</strong>时，将额外复用同一套 AgX 基底产出一份
+              <span class="font-semibold text-[var(--accent-text)]">_SDR.{companionExt}</span> 伴随文件。
             {/if}
           </p>
         {/if}

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="cyberpunk"], [data-theme="nord"]));
 
 @layer base {
   :root {
@@ -25,6 +26,8 @@
     --bg-interactive: rgba(255, 255, 255, 0.05);
     --bg-interactive-hover: rgba(255, 255, 255, 0.10);
     --bg-interactive-active: rgba(255, 255, 255, 0.16);
+    --bg-subtle: rgba(15, 23, 42, 0.55);
+    --bg-hover: rgba(255, 255, 255, 0.08);
 
     --tag-sky-bg: rgba(14, 165, 233, 0.15);
     --tag-sky-border: rgba(14, 165, 233, 0.35);
@@ -67,6 +70,8 @@
     --bg-interactive: rgba(255, 255, 255, 0.05);
     --bg-interactive-hover: rgba(255, 255, 255, 0.10);
     --bg-interactive-active: rgba(255, 255, 255, 0.16);
+    --bg-subtle: rgba(15, 23, 42, 0.55);
+    --bg-hover: rgba(255, 255, 255, 0.08);
 
     --tag-sky-bg: rgba(14, 165, 233, 0.15);
     --tag-sky-border: rgba(14, 165, 233, 0.35);
@@ -109,6 +114,8 @@
     --bg-interactive: #f1f5f9;
     --bg-interactive-hover: #e2e8f0;
     --bg-interactive-active: #cbd5e1;
+    --bg-subtle: #f8fafc;
+    --bg-hover: #e2e8f0;
 
     --tag-sky-bg: #e0f2fe;
     --tag-sky-border: #7dd3fc;
@@ -151,6 +158,8 @@
     --bg-interactive: rgba(236, 72, 153, 0.08);
     --bg-interactive-hover: rgba(236, 72, 153, 0.18);
     --bg-interactive-active: rgba(236, 72, 153, 0.28);
+    --bg-subtle: rgba(24, 8, 46, 0.65);
+    --bg-hover: rgba(236, 72, 153, 0.14);
 
     --tag-sky-bg: rgba(6, 182, 212, 0.18);
     --tag-sky-border: rgba(6, 182, 212, 0.4);
@@ -193,6 +202,8 @@
     --bg-interactive: rgba(255, 255, 255, 0.06);
     --bg-interactive-hover: rgba(255, 255, 255, 0.12);
     --bg-interactive-active: rgba(255, 255, 255, 0.18);
+    --bg-subtle: rgba(34, 39, 48, 0.68);
+    --bg-hover: rgba(255, 255, 255, 0.10);
 
     --tag-sky-bg: rgba(136, 192, 208, 0.15);
     --tag-sky-border: rgba(136, 192, 208, 0.35);
@@ -320,4 +331,34 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-toast-in {
+  animation: toast-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
 }

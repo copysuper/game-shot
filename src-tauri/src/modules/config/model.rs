@@ -16,6 +16,14 @@ fn default_hdr_format() -> HdrFormat {
     HdrFormat::UltraHdr
 }
 
+fn default_gallery_auto_refresh() -> bool {
+    true
+}
+
+fn default_gallery_refresh_interval_secs() -> u32 {
+    5
+}
+
 /// 文件夹归档方式
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FolderOrganization {
@@ -78,6 +86,13 @@ pub struct AppConfig {
     pub autostart: bool,
     /// 开机自启动时是否静默常驻托盘 (不主动弹出主窗口)
     pub silent_autostart: bool,
+
+    /// 相册图库是否开启定时自动刷新
+    #[serde(default = "default_gallery_auto_refresh")]
+    pub gallery_auto_refresh: bool,
+    /// 相册自动刷新轮询间隔 (秒)
+    #[serde(default = "default_gallery_refresh_interval_secs")]
+    pub gallery_refresh_interval_secs: u32,
 }
 
 impl Default for AppConfig {
@@ -89,7 +104,7 @@ impl Default for AppConfig {
         Self {
             save_directory: default_dir,
             folder_organization: FolderOrganization::Flat,
-            filename_template: "{game}_{date}_{time}{hdr}".to_string(),
+            filename_template: "{game}_{date}_{time}_{hdr}".to_string(),
             sdr_format: SdrFormat::Png,
             hdr_mode: HdrMode::DualTrack,
             hdr_format: HdrFormat::UltraHdr,
@@ -103,6 +118,8 @@ impl Default for AppConfig {
             close_to_tray: true,
             autostart: false,
             silent_autostart: false,
+            gallery_auto_refresh: true,
+            gallery_refresh_interval_secs: 5,
         }
     }
 }
@@ -115,7 +132,7 @@ mod tests {
     fn test_app_config_default() {
         let config = AppConfig::default();
         assert_eq!(config.folder_organization, FolderOrganization::Flat);
-        assert_eq!(config.filename_template, "{game}_{date}_{time}{hdr}");
+        assert_eq!(config.filename_template, "{game}_{date}_{time}_{hdr}");
         assert_eq!(config.sdr_format, SdrFormat::Png);
         assert_eq!(config.hdr_mode, HdrMode::DualTrack);
         assert_eq!(config.hdr_format, HdrFormat::UltraHdr);
@@ -125,6 +142,8 @@ mod tests {
         assert_eq!(config.theme, "dark");
         assert!(config.close_to_tray);
         assert!(!config.autostart);
+        assert!(config.gallery_auto_refresh);
+        assert_eq!(config.gallery_refresh_interval_secs, 5);
     }
 
     #[test]
@@ -170,5 +189,7 @@ mod tests {
         assert_eq!(cfg.sdr_format, SdrFormat::Jpeg);
         assert_eq!(cfg.hdr_mode, HdrMode::DualTrack);
         assert_eq!(cfg.hdr_format, HdrFormat::UltraHdr);
+        assert!(cfg.gallery_auto_refresh);
+        assert_eq!(cfg.gallery_refresh_interval_secs, 5);
     }
 }

@@ -58,6 +58,9 @@ fn main() {
                     println!("✅ 快捷键已重定向为: {:?}，退出录制模式恢复监听", key);
                     sniffer.set_target_trigger(key);
                 }
+                InputEvent::RecordingCancelled => {
+                    info!("⚪ [CLI] 用户按下 Esc 取消了录制");
+                }
                 InputEvent::DeviceStatusChanged { connected, device_name } => {
                     info!("🔌 [CLI] 设备状态变动: 设备={}, 已连接={}", device_name, connected);
                 }

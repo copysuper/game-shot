@@ -1,7 +1,9 @@
 //! Win32 隐藏后台消息窗口与主消息泵循环
 
 use crate::context::GlobalContext;
-use crate::keyboard::{install_keyboard_hook, uninstall_keyboard_hook, update_registered_hotkey, HOTKEY_ID};
+use crate::keyboard::{
+    install_keyboard_hook, uninstall_keyboard_hook, update_registered_hotkey, HOTKEY_ID,
+};
 use crate::model::InputEvent;
 use crate::raw_input::{process_raw_input_message, register_raw_input_devices};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,12 +14,13 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    RegisterClassW, MSG, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_INPUT,
-    WM_USER, WNDCLASSW, WS_OVERLAPPED,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, IsWindow,
+    PostQuitMessage, RegisterClassW, MSG, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_HOTKEY,
+    WM_INPUT, WM_USER, WNDCLASSW, WS_OVERLAPPED,
 };
 
 pub const WM_UPDATE_HOTKEY: u32 = WM_USER + 101;
+pub const WM_SUSPEND_HOTKEY: u32 = WM_USER + 102;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SafeHwnd(pub HWND);
@@ -33,7 +36,7 @@ pub unsafe fn run_win32_message_loop(
     ctx: Arc<GlobalContext>,
 ) {
     {
-        let mut g = GLOBAL_WND_CTX.lock().unwrap();
+        let mut g = GLOBAL_WND_CTX.lock().unwrap_or_else(|e| e.into_inner());
         *g = Some(ctx.clone());
     }
 
@@ -44,9 +47,8 @@ pub unsafe fn run_win32_message_loop(
         ..Default::default()
     };
 
-    let reg_res = RegisterClassW(&wnd_class);
-    if reg_res == 0 {
-        warn!("⚠️ [Win32Window] RegisterClassW 返回 0 (可能已注册)");
+    if RegisterClassW(&wnd_class) == 0 {
+        warn!("⚠️ [Win32Window] RegisterClassW 返回 0 (窗口类可能已注册)");
     }
 
     let hwnd = CreateWindowExW(
@@ -66,36 +68,37 @@ pub unsafe fn run_win32_message_loop(
 
     if let Ok(h) = hwnd {
         if !h.is_invalid() {
-            *hwnd_store.lock().unwrap() = Some(SafeHwnd(h));
+            *hwnd_store.lock().unwrap_or_else(|e| e.into_inner()) = Some(SafeHwnd(h));
 
-            // 1. 注册 RawInput 设备
             register_raw_input_devices(h);
-
-            // 2. 安装键盘钩子
             install_keyboard_hook(ctx.clone());
 
-            // 3. 注册内核级热键
-            let target = { ctx.target_trigger.read().unwrap().clone() };
+            let target = ctx
+                .target_trigger
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             update_registered_hotkey(h, &target);
 
-            // 4. 进入消息循环
             let mut msg = MSG::default();
             while is_running.load(Ordering::SeqCst) {
-                if GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                    let _ = DispatchMessageW(&msg);
-                } else {
+                let ret = GetMessageW(&mut msg, None, 0, 0);
+                if ret.0 <= 0 {
                     break;
                 }
+                let _ = DispatchMessageW(&msg);
             }
 
-            // 5. 清理资源
             let _ = UnregisterHotKey(Some(h), HOTKEY_ID);
             uninstall_keyboard_hook();
-            let _ = DestroyWindow(h);
+            if IsWindow(Some(h)).as_bool() {
+                let _ = DestroyWindow(h);
+            }
+            *hwnd_store.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
 
-    let mut g = GLOBAL_WND_CTX.lock().unwrap();
+    let mut g = GLOBAL_WND_CTX.lock().unwrap_or_else(|e| e.into_inner());
     *g = None;
 }
 
@@ -108,12 +111,25 @@ unsafe extern "system" fn input_wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_HOTKEY => {
-            info!("⚡ [Win32Window] 命中 Windows 系统内核全局热键 (WM_HOTKEY)！");
-            let ctx_opt = { GLOBAL_WND_CTX.lock().unwrap().clone() };
+            let ctx_opt = GLOBAL_WND_CTX
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             if let Some(ctx) = ctx_opt {
-                let target = { ctx.target_trigger.read().unwrap().clone() };
+                if ctx.is_recording.load(Ordering::SeqCst) {
+                    return LRESULT(0);
+                }
+                info!("⚡ [Win32Window] 命中 Windows 内核全局热键 (WM_HOTKEY)");
+                let target = ctx
+                    .target_trigger
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 let now = Instant::now();
-                let mut last_trig = ctx.last_trigger_time.lock().unwrap();
+                let mut last_trig = ctx
+                    .last_trigger_time
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 let can_trig = last_trig
                     .map(|t| now.duration_since(t) > Duration::from_millis(250))
                     .unwrap_or(true);
@@ -126,15 +142,31 @@ unsafe extern "system" fn input_wnd_proc(
             LRESULT(0)
         }
         WM_UPDATE_HOTKEY => {
-            let ctx_opt = { GLOBAL_WND_CTX.lock().unwrap().clone() };
+            let ctx_opt = GLOBAL_WND_CTX
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             if let Some(ctx) = ctx_opt {
-                let target = { ctx.target_trigger.read().unwrap().clone() };
-                update_registered_hotkey(hwnd, &target);
+                if !ctx.is_recording.load(Ordering::SeqCst) {
+                    let target = ctx
+                        .target_trigger
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
+                    update_registered_hotkey(hwnd, &target);
+                }
             }
             LRESULT(0)
         }
+        WM_SUSPEND_HOTKEY => {
+            let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
+            LRESULT(0)
+        }
         WM_INPUT => {
-            let ctx_opt = { GLOBAL_WND_CTX.lock().unwrap().clone() };
+            let ctx_opt = GLOBAL_WND_CTX
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             if let Some(ctx) = ctx_opt {
                 process_raw_input_message(lparam, &ctx)
             } else {
@@ -144,7 +176,10 @@ unsafe extern "system" fn input_wnd_proc(
         0x007E => {
             // WM_DISPLAYCHANGE: 系统显示器模式/HDR/分辨率发生变动
             info!("🖥️ [Win32Window] 监听到系统显示器状态变动事件 (WM_DISPLAYCHANGE)");
-            let ctx_opt = { GLOBAL_WND_CTX.lock().unwrap().clone() };
+            let ctx_opt = GLOBAL_WND_CTX
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             if let Some(ctx) = ctx_opt {
                 let _ = ctx.sender.send(InputEvent::DisplayChanged);
             }
@@ -155,7 +190,11 @@ unsafe extern "system" fn input_wnd_proc(
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
-        WM_DESTROY => LRESULT(0),
+        WM_DESTROY => {
+            // 确保 GetMessageW 退出阻塞循环，防止 InputSniffer::stop() 死锁
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }

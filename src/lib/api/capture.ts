@@ -1,6 +1,6 @@
-//! 截图服务 IPC 接口封装
+//! 截图服务 IPC 接口与媒体 URL 转换封装
 
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { CaptureFinishedPayload, DisplayInfo } from "./types";
 
@@ -14,6 +14,14 @@ export async function getRecentCaptures(): Promise<CaptureFinishedPayload[]> {
 
 export async function getDisplayInfo(): Promise<DisplayInfo> {
   return await invoke<DisplayInfo>("get_display_info");
+}
+
+export function getFullImageUrl(filePath: string): string {
+  return convertFileSrc(filePath, "gameshot");
+}
+
+export function getThumbnailUrl(filePath: string): string {
+  return convertFileSrc(filePath, "gameshot-thumb");
 }
 
 export async function onCaptureFinished(

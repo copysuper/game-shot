@@ -1,6 +1,6 @@
 //! 标准 JPEG 编码流水线
 
-use super::convert::frame_to_rgba8;
+use super::convert::frame_to_rgb8;
 use super::{EncodedFile, EncodedOutput, ImagePipeline};
 use crate::model::RawCapturedFrame;
 use image::codecs::jpeg::JpegEncoder;
@@ -10,6 +10,24 @@ use std::io::Cursor;
 /// 高质量标准 JPEG 编码流水线
 #[derive(Default)]
 pub struct JpegPipeline;
+
+/// 直接将 RGB8 像素编码为指定质量的 JPEG 字节流
+pub fn encode_rgb8_to_jpeg(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    quality: u8,
+) -> Result<Vec<u8>, String> {
+    let mut buffer = Cursor::new(Vec::with_capacity(rgb.len() / 4));
+    let q = quality.clamp(1, 100);
+    let encoder = JpegEncoder::new_with_quality(&mut buffer, q);
+
+    encoder
+        .write_image(rgb, width as u32, height as u32, ColorType::Rgb8.into())
+        .map_err(|e| format!("JPEG 编码失败: {:?}", e))?;
+
+    Ok(buffer.into_inner())
+}
 
 impl ImagePipeline for JpegPipeline {
     fn format_id(&self) -> &'static str {
@@ -21,29 +39,8 @@ impl ImagePipeline for JpegPipeline {
     }
 
     fn process(&self, frame: &RawCapturedFrame, quality: u8) -> Result<EncodedOutput, String> {
-        let rgba = frame_to_rgba8(frame);
-        // JPEG 不包含 Alpha 通道，转换为 RGB
-        let mut rgb = Vec::with_capacity(frame.width * frame.height * 3);
-        for chunk in rgba.chunks_exact(4) {
-            rgb.push(chunk[0]);
-            rgb.push(chunk[1]);
-            rgb.push(chunk[2]);
-        }
-
-        let mut buffer = Cursor::new(Vec::with_capacity(rgb.len() / 4));
-        let q = quality.clamp(1, 100);
-        let encoder = JpegEncoder::new_with_quality(&mut buffer, q);
-
-        encoder
-            .write_image(
-                &rgb,
-                frame.width as u32,
-                frame.height as u32,
-                ColorType::Rgb8.into(),
-            )
-            .map_err(|e| format!("JPEG 编码失败: {:?}", e))?;
-
-        let bytes = buffer.into_inner();
+        let rgb = frame_to_rgb8(frame);
+        let bytes = encode_rgb8_to_jpeg(&rgb, frame.width, frame.height, quality)?;
         Ok(EncodedOutput {
             primary: EncodedFile {
                 extension: "jpg",

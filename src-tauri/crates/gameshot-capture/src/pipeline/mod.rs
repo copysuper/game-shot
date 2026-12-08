@@ -1,8 +1,4 @@
 //! 图像输出管线架构 (Pipeline Pattern)
-//!
-//! 采用策略模式与流水线架构解耦图像格式。
-//! 任何新图像格式（如 Ultra HDR 单文件增益图、HDR 双轨、WebP、AVIF、JXR 等）
-//! 只需实现 `ImagePipeline` 特质，即可无缝注册接入，无需修改核心截屏业务逻辑。
 
 pub mod convert;
 pub mod jpeg;
@@ -10,15 +6,15 @@ pub mod png;
 pub mod ultra_hdr;
 
 use crate::model::{HdrFormat, RawCapturedFrame, SdrFormat};
-pub use convert::frame_to_rgba8;
-pub use jpeg::JpegPipeline;
-pub use png::PngPipeline;
+pub use convert::{frame_to_rgb8, frame_to_rgba8, frame_to_thumbnail_rgb8};
+pub use jpeg::{encode_rgb8_to_jpeg, JpegPipeline};
+pub use png::{encode_rgb8_to_png, PngPipeline};
 pub use ultra_hdr::UltraHdrPipeline;
 
 /// 单个编码生成的文件产物
 #[derive(Clone, Debug)]
 pub struct EncodedFile {
-    /// 文件后缀名 (不含点，例如 "png", "jpg", "avif", "jxr")
+    /// 文件后缀名 (不含点，例如 "png", "jpg")
     pub extension: &'static str,
     /// 编码后的二进制数据
     pub data: Vec<u8>,
@@ -49,10 +45,6 @@ pub trait ImagePipeline: Send + Sync {
     }
 
     /// 执行帧编码流水线
-    ///
-    /// # 参数
-    /// * `frame` - 抓屏获取的原始显存帧 (支持 SDR BGRA8 或 HDR FP16)
-    /// * `quality` - 压缩质量 (1 ~ 100)
     fn process(&self, frame: &RawCapturedFrame, quality: u8) -> Result<EncodedOutput, String>;
 }
 
@@ -68,14 +60,8 @@ pub fn get_sdr_pipeline(format: SdrFormat) -> Box<dyn ImagePipeline> {
 pub fn get_hdr_pipeline(format: HdrFormat) -> Box<dyn ImagePipeline> {
     match format {
         HdrFormat::UltraHdr => Box::new(UltraHdrPipeline),
-        HdrFormat::Avif => {
-            // 预留 AVIF 扩展槽位：目前平滑降级至 Ultra HDR 单文件，未来接入原生 10-bit AVIF 编码器
-            tracing::warn!("⚠️ AVIF 正在演进中，当前平滑回退至 Ultra HDR 编码输出");
-            Box::new(UltraHdrPipeline)
-        }
-        HdrFormat::Jxr => {
-            // 预留 JXR 扩展槽位：目前平滑降级至 Ultra HDR 单文件，未来接入 Windows 原生 WIC JXR 编码器
-            tracing::warn!("⚠️ JXR 正在演进中，当前平滑回退至 Ultra HDR 编码输出");
+        HdrFormat::Avif | HdrFormat::Jxr => {
+            tracing::warn!("⚠️ {:?} 暂未启用，回退至 Ultra HDR 编码输出", format);
             Box::new(UltraHdrPipeline)
         }
     }

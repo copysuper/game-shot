@@ -11,24 +11,30 @@
     onClose: () => void;
   } = $props();
 
-  function openImage() {
-    openFileInViewer(payload.file_path);
-  }
+  let isHovered = $state(false);
 
-  function openFolder() {
-    openCaptureFolder();
-  }
+  $effect(() => {
+    // 悬停时暂停自动关闭计时，离开后重新计时 4.5 秒自动收起
+    const _id = payload.id;
+    if (isHovered) return;
+    const timer = setTimeout(() => {
+      onClose();
+    }, 4500);
+    return () => clearTimeout(timer);
+  });
 </script>
 
 <div
-  class="fixed bottom-4 right-4 max-w-sm w-full glass-panel p-3.5 shadow-2xl z-50 border border-sky-500/40 animate-in fade-in slide-in-from-bottom-3 duration-300"
+  role="status"
+  onmouseenter={() => (isHovered = true)}
+  onmouseleave={() => (isHovered = false)}
+  class="fixed bottom-4 right-4 max-w-sm w-full glass-panel p-3.5 shadow-2xl z-50 border border-sky-500/40 animate-toast-in"
 >
   <div class="flex items-start space-x-3">
-    <!-- 缩略图 -->
     {#if payload.thumbnail_base64}
       <button
         type="button"
-        onclick={openImage}
+        onclick={() => openFileInViewer(payload.file_path)}
         class="shrink-0 p-0 border-0 bg-transparent cursor-pointer rounded-md focus:outline-none focus:ring-2 focus:ring-sky-400"
         title="点击在看图软件中打开"
       >
@@ -50,7 +56,7 @@
         </div>
         <button
           onclick={onClose}
-          class="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-0.5 rounded transition-colors"
+          class="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-0.5 rounded transition-colors cursor-pointer"
         >
           <X size={13} />
         </button>
@@ -67,14 +73,14 @@
 
       <div class="flex items-center space-x-2 pt-1">
         <button
-          onclick={openImage}
+          onclick={() => openFileInViewer(payload.file_path)}
           class="flex items-center space-x-1 px-2.5 py-0.5 rounded text-[11px] font-medium tag-sky cursor-pointer"
         >
           <ExternalLink size={11} />
           <span>打开预览</span>
         </button>
         <button
-          onclick={openFolder}
+          onclick={() => openCaptureFolder()}
           class="flex items-center space-x-1 px-2.5 py-0.5 rounded text-[11px] font-medium interactive-chip cursor-pointer"
         >
           <FolderOpen size={11} />

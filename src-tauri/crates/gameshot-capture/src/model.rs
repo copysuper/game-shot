@@ -18,6 +18,8 @@ pub struct RawCapturedFrame {
     pub height: usize,
     pub format: ScreenColorFormat,
     pub row_pitch: usize,
+    /// Windows HDR 模式下相对于 80 nits 基准的 SDR 白点倍率 (SDR 模式下恒为 1.0)
+    pub sdr_white_scale: f32,
     /// 映射得到的原始字节缓冲区 (SDR 为 BGRA8，HDR 为 FP16 半精度浮点)
     pub data: Vec<u8>,
 }
@@ -140,4 +142,6 @@ pub struct DisplayInfo {
     pub width: u32,
     pub height: u32,
     pub monitor_name: String,
+    /// Windows 系统设置的 SDR 白点亮度 (nits)，SDR 模式下默认 80
+    pub sdr_white_nits: u32,
 }

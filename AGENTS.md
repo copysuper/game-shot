@@ -11,7 +11,7 @@
 * **前端视图层**：[Svelte 5](https://svelte.dev/) (强制使用 Runes 响应式语法) + [SvelteKit 2](https://kit.svelte.dev/) (纯静态 SPA 模式)
 * **样式系统**：[Tailwind CSS v4](https://tailwindcss.com/) (现代原子化 CSS) + [lucide-svelte](https://lucide.dev/) (图标库)
 * **前后端通信**：Tauri IPC 管道（`invoke` 命令调用 + `emit / listen` 双向事件总线）
-* **底层驱动体系**：Win32 RawInput (HID 硬件报文) + DirectX 11 / DXGI DDA (显存直取) + AVIF (HDR 编码)
+* **底层驱动体系**：Win32 RawInput (`HID` + `HidP_GetUsages`) + DirectX 11 / DXGI DDA (显存直取) + Ultra HDR v1 (ISO 21496-1 增益图 + AgX 色调映射)
 
 ---
 
@@ -26,35 +26,35 @@
 ### 2.1 目标工程目录骨架 (Target Workspace Layout)
 
 ```text
-game-shot-main/
-├── Cargo.toml                       # 🌟 根工作空间 (Cargo Workspace 顶层配置 + 集中依赖池)
-├── src/                             # 🌟 Svelte 5 前端 UI 源码
+game-shot/
+├── package.json                     # 🌟 前端依赖与工程脚本 (pnpm check / build / tauri / test:rust)
+├── src/                             # 🌟 Svelte 5 前端 UI 源码 (Runes + AppState Store + CSS Design Tokens)
 │
-├── crates/                          # 🌟 纯系统级基础设施库 (零 Tauri 依赖，高内聚纯 Rust 驱动)
-│   ├── gameshot-input/              # 🎮 手柄底层嗅探库 (原 test_share_key.rs 的工程化落地)
-│   │   ├── Cargo.toml               # 仅声明 windows.workspace = true 与 gilrs.workspace = true
-│   │   ├── src/lib.rs               # 导出 GamepadSniffer、按键指纹识别、事件监听器
-│   │   └── examples/sniffer_cli.rs  # 供终端独立调试的轻量 CLI 测试工具
-│   │
-│   └── gameshot-capture/            # 📸 屏幕抓取与图形图像库 (原 probe_env.rs 的能力落地)
-│       ├── Cargo.toml               # 依赖统一继承父级
-│       ├── src/lib.rs               # 导出 DxgiCapturer (零拷贝 GPU 抓屏)、HdrEncoder (AVIF/PNG 编码)
-│       └── examples/capture_cli.rs  # 独立抓屏测试脚本
-│
-└── src-tauri/                       # 🌟 桌面应用集成壳 (Tauri 胶水层与业务领域)
-    ├── Cargo.toml                   # 依赖继承父级 gameshot-input.workspace = true 等
-    ├── tauri.conf.json              # Tauri 桌面窗口与权限配置
-    ├── src/
-    │   ├── main.rs                  # 极简系统进程启动入口
-    │   ├── lib.rs                   # 🌟 微内核装配中心 (只负责挂载领域插件，<30行代码)
-    │   └── modules/                 # 🌟 业务领域垂直切片
-    │       ├── photo/               # 📸 截图与相册业务 (调用 gameshot-capture 存库并暴露 IPC)
-    │       │   ├── commands.rs
-    │       │   ├── service.rs
-    │       │   ├── repository.rs
-    │       │   └── mod.rs           # 插件 init() 装配
-    │       ├── gamepad/             # 🎮 手柄设置与热键管理 (调用 gameshot-input 驱动)
-    │       └── settings/            # ⚙️ 系统配置领域
+└── src-tauri/                       # 🌟 Rust Cargo Workspace & Tauri 桌面端集成壳
+    ├── Cargo.toml                   # 🌟 工作空间顶层配置 + 集中依赖池 ([workspace.dependencies])
+    ├── tauri.conf.json              # Tauri 桌面窗口、CSP 与构建配置
+    ├── crates/                      # 🌟 纯系统级基础设施库 (零 Tauri 依赖，可独立测试与 CLI 调试)
+    │   ├── gameshot-input/          # 🎮 手柄 RawInput/HidP + Gilrs + 键盘钩子嗅探库
+    │   │   ├── Cargo.toml
+    │   │   ├── src/
+    │   │   └── examples/sniffer_cli.rs
+    │   │
+    │   └── gameshot-capture/        # 📸 DXGI DDA 显存直取 + AgX + Ultra HDR v1 编码库
+    │       ├── Cargo.toml
+    │       ├── src/
+    │       └── examples/capture_cli.rs
+    │
+    └── src/
+        ├── main.rs                  # 极简系统进程启动入口
+        ├── lib.rs                   # 🌟 微内核装配中心 (挂载日志、媒体协议、领域插件与托盘)
+        ├── logging.rs               # tracing 双写与单文件大小轮转
+        ├── protocol.rs              # gameshot:// 原图与 gameshot-thumb:// 缩略图安全协议
+        ├── tray.rs                  # 系统托盘、--silent 自启与窗口生命周期
+        └── modules/                 # 🌟 业务领域垂直切片
+            ├── capture/             # 📸 截屏调度、防覆盖持久化与磁盘相册扫描
+            ├── config/              # ⚙️ JSON 配置持久化与事件总线热更新
+            ├── input/               # 🎮 快捷键录制、热键同步与设备状态广播
+            └── system/              # 🖥️ Opener 调起、COM 目录选择、自启与内存修剪
 ```
 
 ### 2.2 集中式依赖版本管理规范（Workspace Dependency Inheritance）
@@ -253,7 +253,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 
 1. ❌ **禁止在 `lib.rs` 中堆砌业务**：`lib.rs` 仅做微内核装配，严禁直接在 `lib.rs` 内编写底层业务逻辑与散装 Command。
 2. ❌ **禁止私自创建水平目录**：不要在根目录下建全局 `controllers/`、`services/`、`daos/`，必须按垂直切片收敛在 `modules/<feature>/` 中。
-3. ❌ **禁止暴力破坏操作系统**：本项目保持 100% 绿色软件属性，禁止在生产代码中执行 `taskkill` 强杀系统 Game Bar 进程或强行篡改注册表，采用系统设置跳转引导（`ms-settings:gaming-gamedvr`）与纯硬件流嗅探（RawInput HID）。
+3. ❌ **禁止静默篡改系统或强行关机**：严禁在后台静默篡改注册表、执行 `taskkill` 强杀系统 Game Bar 进程或在程序内直接触发系统重启 (`shutdown`)；仅允许在提供系统设置跳转引导（`ms-settings:gaming-gamedvr`）的基础上，经用户显式点击授权后修改 `HKCU` 用户级键值并支持一键还原。
 4. ❌ **禁止参数透传（Parameter Drilling）**：底层方法需要依赖时，应使用对象成员变量（`struct` + `&self` 构造注入），严禁通过方法入参一层层手动往下透传数据库或配置对象。
 5. ❌ **禁止底层库耦合 Tauri**：`crates/` 目录下的纯底层基础设施库严禁引入 `tauri` 作为依赖，必须保持纯净。
 6. ❌ **禁止子 Crate 私自硬编码依赖版本**：所有子模块必须通过 `xxx.workspace = true` 从父级继承，杜绝依赖分裂与重复编译。

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { FolderOrganization, CaptureFinishedPayload } from "$lib/api/types";
+  import { getThumbnailUrl } from "$lib/api/capture";
   import {
     Folder,
     FolderOpen,
@@ -27,6 +28,10 @@
     onOpenFile: (path: string) => void;
     onChangeOrganization: (org: FolderOrganization) => void;
   } = $props();
+
+  const recentThumbSrc = $derived(
+    recentCapture ? (recentCapture.thumbnail_base64 || getThumbnailUrl(recentCapture.file_path)) : ""
+  );
 </script>
 
 <div class="glass-panel p-5 space-y-4">
@@ -109,9 +114,9 @@
   {#if recentCapture}
     <div class="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between">
       <div class="flex items-center space-x-3">
-        {#if recentCapture.thumbnail_base64}
+        {#if recentThumbSrc}
           <img
-            src={recentCapture.thumbnail_base64}
+            src={recentThumbSrc}
             alt="Recent screenshot"
             class="w-14 h-9 object-cover rounded border border-white/10 shadow-sm"
           />

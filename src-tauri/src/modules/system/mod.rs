@@ -7,22 +7,12 @@ use service::SystemService;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager, Runtime};
 
-/// 构造并初始化系统插件
+/// 构造并初始化系统插件（仅托管状态，命令统一由 lib.rs 微内核挂载）
 pub fn init<R: Runtime>(service: SystemService) -> TauriPlugin<R> {
     Builder::new("system")
         .setup(|app, _api| {
             app.manage(service);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            commands::open_capture_folder,
-            commands::open_file_in_viewer,
-            commands::open_game_bar_settings,
-            commands::select_directory,
-            commands::set_autostart,
-            commands::get_autostart,
-            commands::minimize_window,
-            commands::close_window,
-        ])
         .build()
 }

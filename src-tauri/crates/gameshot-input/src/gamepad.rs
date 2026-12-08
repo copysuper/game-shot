@@ -3,8 +3,8 @@
 use crate::context::GlobalContext;
 use crate::mapping::{button_sort_priority, button_to_str, is_button_in_target, str_to_button};
 use crate::model::{InputEvent, TriggerKey};
-use gilrs::{Button, Event, EventType, Gilrs};
-use std::collections::HashSet;
+use gilrs::{Button, Event, EventType, GamepadId, Gilrs};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,9 +20,19 @@ pub fn run_gilrs_loop(is_running: Arc<AtomicBool>, ctx: Arc<GlobalContext>) {
         }
     };
 
+    // 启动时同步探测当前已连接的手柄设备并上报真实状态
+    if let Some((_, gp)) = gilrs.gamepads().find(|(_, gp)| gp.is_connected()) {
+        let dev_name = gp.name().to_string();
+        *ctx.device_status.lock().unwrap_or_else(|e| e.into_inner()) = (true, dev_name.clone());
+        let _ = ctx.sender.send(InputEvent::DeviceStatusChanged {
+            connected: true,
+            device_name: dev_name,
+        });
+    }
+
     info!("🎮 [GamepadEngine] Gilrs 手柄引擎就绪，正在后台轮询手柄设备事件...");
 
-    let mut held_buttons: HashSet<Button> = HashSet::new();
+    let mut held_by_pad: HashMap<GamepadId, HashSet<Button>> = HashMap::new();
     let mut recording_set: HashSet<Button> = HashSet::new();
     let mut recording_last_press: Option<Instant> = None;
     let mut recording_all_released_time: Option<Instant> = None;
@@ -35,80 +45,113 @@ pub fn run_gilrs_loop(is_running: Arc<AtomicBool>, ctx: Arc<GlobalContext>) {
             had_event = true;
             match event {
                 EventType::ButtonPressed(btn, _) => {
-                    held_buttons.insert(btn);
+                    let pad_held = held_by_pad.entry(id).or_default();
+                    pad_held.insert(btn);
 
                     if ctx.is_recording.load(Ordering::SeqCst) {
                         if button_to_str(btn).is_some() {
                             recording_set.insert(btn);
                             recording_last_press = Some(Instant::now());
                             recording_all_released_time = None;
-                            debug!("🎮 [GamepadEngine] 录制中捕获手柄按键: {:?} (当前集合: {:?})", btn, recording_set);
+                            debug!("🎮 [GamepadEngine] 录制中捕获手柄按键: {:?}", btn);
                         }
                     } else {
-                        check_gamepad_trigger(&ctx, &held_buttons, btn, &mut combo_fired);
+                        check_gamepad_trigger(&ctx, pad_held, btn, &mut combo_fired);
                     }
                 }
                 EventType::ButtonReleased(btn, _) => {
-                    held_buttons.remove(&btn);
+                    let pad_held = held_by_pad.entry(id).or_default();
+                    pad_held.remove(&btn);
 
-                    let target = { ctx.target_trigger.read().unwrap().clone() };
+                    let target = ctx
+                        .target_trigger
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
                     if is_button_in_target(&target, btn) {
                         combo_fired = false;
                     }
 
-                    if ctx.is_recording.load(Ordering::SeqCst) && !recording_set.is_empty() && held_buttons.is_empty() {
+                    if ctx.is_recording.load(Ordering::SeqCst)
+                        && !recording_set.is_empty()
+                        && pad_held.is_empty()
+                    {
                         recording_all_released_time = Some(Instant::now());
                     }
                 }
                 EventType::ButtonChanged(btn, val, _) => {
-                    // 应对模拟扳机键 (LT/RT) 极低开度回弹
-                    if val < 0.2 && held_buttons.contains(&btn) {
-                        held_buttons.remove(&btn);
-                        let target = { ctx.target_trigger.read().unwrap().clone() };
-                        if is_button_in_target(&target, btn) {
-                            combo_fired = false;
-                        }
-                        if ctx.is_recording.load(Ordering::SeqCst) && !recording_set.is_empty() && held_buttons.is_empty() {
-                            recording_all_released_time = Some(Instant::now());
+                    if val < 0.2 {
+                        let pad_held = held_by_pad.entry(id).or_default();
+                        if pad_held.remove(&btn) {
+                            let target = ctx
+                                .target_trigger
+                                .read()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .clone();
+                            if is_button_in_target(&target, btn) {
+                                combo_fired = false;
+                            }
+                            if ctx.is_recording.load(Ordering::SeqCst)
+                                && !recording_set.is_empty()
+                                && pad_held.is_empty()
+                            {
+                                recording_all_released_time = Some(Instant::now());
+                            }
                         }
                     }
                 }
                 EventType::Connected => {
                     let dev_name = gilrs.gamepad(id).name().to_string();
                     info!("🎮 [GamepadEngine] 手柄设备已连接: {}", dev_name);
+                    *ctx.device_status.lock().unwrap_or_else(|e| e.into_inner()) =
+                        (true, dev_name.clone());
                     let _ = ctx.sender.send(InputEvent::DeviceStatusChanged {
                         connected: true,
                         device_name: dev_name,
                     });
                 }
                 EventType::Disconnected => {
-                    info!("🎮 [GamepadEngine] 手柄设备已断开连接");
-                    held_buttons.clear();
+                    info!("🎮 [GamepadEngine] 手柄设备已断开连接: {:?}", id);
+                    held_by_pad.remove(&id);
                     combo_fired = false;
-                    let _ = ctx.sender.send(InputEvent::DeviceStatusChanged {
-                        connected: false,
-                        device_name: "未连接手柄".to_string(),
-                    });
+
+                    let remaining = gilrs
+                        .gamepads()
+                        .find(|(other_id, gp)| *other_id != id && gp.is_connected())
+                        .map(|(_, gp)| gp.name().to_string());
+
+                    if let Some(name) = remaining {
+                        *ctx.device_status.lock().unwrap_or_else(|e| e.into_inner()) =
+                            (true, name.clone());
+                        let _ = ctx.sender.send(InputEvent::DeviceStatusChanged {
+                            connected: true,
+                            device_name: name,
+                        });
+                    } else {
+                        let disconnected_name = "未连接手柄".to_string();
+                        *ctx.device_status.lock().unwrap_or_else(|e| e.into_inner()) =
+                            (false, disconnected_name.clone());
+                        let _ = ctx.sender.send(InputEvent::DeviceStatusChanged {
+                            connected: false,
+                            device_name: disconnected_name,
+                        });
+                    }
                 }
                 _ => {}
             }
         }
 
         // 录制结算逻辑：
-        // 1. 所有按键释放且保持空闲 300ms，完成录制
+        // 1. 所有按键释放且保持空闲 180ms，完成录制
         // 2. 或按住不放超过 800ms，自动完成录制
         if ctx.is_recording.load(Ordering::SeqCst) {
-            let should_finalize_released = if let Some(rel_t) = recording_all_released_time {
-                rel_t.elapsed() > Duration::from_millis(180) && !recording_set.is_empty()
-            } else {
-                false
-            };
+            let should_finalize_released = recording_all_released_time
+                .map(|rel_t| rel_t.elapsed() > Duration::from_millis(180) && !recording_set.is_empty())
+                .unwrap_or(false);
 
-            let should_finalize_held = if let Some(last_t) = recording_last_press {
-                last_t.elapsed() > Duration::from_millis(800) && !recording_set.is_empty()
-            } else {
-                false
-            };
+            let should_finalize_held = recording_last_press
+                .map(|last_t| last_t.elapsed() > Duration::from_millis(800) && !recording_set.is_empty())
+                .unwrap_or(false);
 
             if should_finalize_released || should_finalize_held {
                 finalize_gamepad_recording(
@@ -117,6 +160,8 @@ pub fn run_gilrs_loop(is_running: Arc<AtomicBool>, ctx: Arc<GlobalContext>) {
                     &mut recording_last_press,
                     &mut recording_all_released_time,
                 );
+                // 防止长按 800ms 完成录制后未松手立即误触发截屏
+                combo_fired = true;
             }
         } else if !recording_set.is_empty() {
             recording_set.clear();
@@ -140,7 +185,10 @@ fn finalize_gamepad_recording(
         return;
     }
 
-    let mut names: Vec<&'static str> = recording_set.iter().filter_map(|b| button_to_str(*b)).collect();
+    let mut names: Vec<&'static str> = recording_set
+        .iter()
+        .filter_map(|b| button_to_str(*b))
+        .collect();
     recording_set.clear();
     *recording_last_press = None;
     *recording_all_released_time = None;
@@ -171,9 +219,12 @@ fn check_gamepad_trigger(
     just_pressed: Button,
     combo_fired: &mut bool,
 ) {
-    let target = { ctx.target_trigger.read().unwrap().clone() };
+    let target = ctx
+        .target_trigger
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
 
-    // 核心安全校验 1: 当前刚按下的按键必须属于目标快捷键集合，否则绝不触发
     if !is_button_in_target(&target, just_pressed) {
         return;
     }
@@ -186,26 +237,21 @@ fn check_gamepad_trigger(
     } = target
     {
         let matched = if !buttons.is_empty() {
-            buttons.iter().all(|b_name| {
-                if let Some(btn) = str_to_button(b_name) {
-                    held_buttons.contains(&btn)
-                } else {
-                    false
-                }
-            })
+            buttons
+                .iter()
+                .all(|b_name| str_to_button(b_name).is_some_and(|b| held_buttons.contains(&b)))
         } else if byte_offset == 12 && bit_mask == 0x08 {
-            // Xbox 物理 Share 键由 RawInput 专门捕获，此处忽略
             false
-        } else if let Some(btn) = str_to_button(name) {
-            held_buttons.contains(&btn)
         } else {
-            false
+            str_to_button(name).is_some_and(|b| held_buttons.contains(&b))
         };
 
-        // 核心安全校验 2: 目标集合全部满足，且当前轮次尚未触发过 (单次上升沿触发)
         if matched && !*combo_fired {
             let now = Instant::now();
-            let mut last_trig = ctx.last_trigger_time.lock().unwrap();
+            let mut last_trig = ctx
+                .last_trigger_time
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let can_trig = last_trig
                 .map(|t| now.duration_since(t) > Duration::from_millis(250))
                 .unwrap_or(true);

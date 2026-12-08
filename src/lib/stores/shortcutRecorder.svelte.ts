@@ -1,23 +1,107 @@
-//! 键盘按键与快捷键录制状态机
+//! 快捷键录制状态（以 Rust InputSniffer 为主，兼顾前台窗口 IME 兼容兜底与组合键实时反馈）
 
 import type { TriggerKey } from "$lib/api/types";
-import { cancelRecordingShortcut } from "$lib/api/input";
+import { cancelRecordingShortcut, startRecordingShortcut } from "$lib/api/input";
+
+const DOM_CODE_MAP: Record<string, string> = {
+  PrintScreen: "PrintScreen",
+  Pause: "Pause",
+  ScrollLock: "ScrollLock",
+  CapsLock: "CapsLock",
+  NumLock: "NumLock",
+  ContextMenu: "Apps",
+  Insert: "Insert",
+  Delete: "Delete",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  ArrowLeft: "ArrowLeft",
+  ArrowUp: "ArrowUp",
+  ArrowRight: "ArrowRight",
+  ArrowDown: "ArrowDown",
+  Space: "Space",
+  Enter: "Enter",
+  NumpadEnter: "Enter",
+  Tab: "Tab",
+  Backspace: "Backspace",
+  NumpadMultiply: "NumMultiply",
+  NumpadAdd: "NumAdd",
+  NumpadSubtract: "NumSubtract",
+  NumpadDecimal: "NumDecimal",
+  NumpadDivide: "NumDivide",
+  Semicolon: ";",
+  Equal: "=",
+  Comma: ",",
+  Minus: "-",
+  Period: ".",
+  Slash: "/",
+  Backquote: "`",
+  BracketLeft: "[",
+  Backslash: "\\",
+  BracketRight: "]",
+  Quote: "'",
+  IntlBackslash: "Oem102",
+};
+
+/**
+ * 优先按物理扫描码 (`e.code`) 将 DOM KeyboardEvent 映射为与 Rust `mapping.rs` 100% 对齐的键名，
+ * 避免中文输入法激活时 `e.key === "Process"` 导致无法录制。
+ */
+function normalizeDomKey(e: KeyboardEvent): string | null {
+  const code = e.code;
+  if (code) {
+    if (DOM_CODE_MAP[code]) return DOM_CODE_MAP[code];
+    if (code.startsWith("Key") && code.length === 4) {
+      return code.slice(3).toUpperCase();
+    }
+    if (code.startsWith("Digit") && code.length === 6) {
+      return code.slice(5);
+    }
+    if (code.startsWith("Numpad") && /^Numpad\d$/.test(code)) {
+      return `Num${code.slice(6)}`;
+    }
+    if (/^F\d{1,2}$/.test(code)) {
+      const fNum = Number(code.slice(1));
+      if (fNum >= 1 && fNum <= 24) return code;
+    }
+  }
+
+  const key = e.key;
+  if (!key || key === "Process" || key === "Unidentified") return null;
+  if (/^F\d{1,2}$/.test(key)) return key;
+  if (key === " ") return "Space";
+  if (key.length === 1) return key.toUpperCase();
+  if (DOM_CODE_MAP[key]) return DOM_CODE_MAP[key];
+  return null;
+}
 
 export class ShortcutRecorderState {
   isRecording = $state(false);
   recordingStatusText = $state("");
 
-  start() {
+  async start() {
     this.isRecording = true;
-    this.recordingStatusText = "请按下键盘或手柄按键...";
+    this.recordingStatusText = "请按下手柄按键或键盘快捷键 (按 Esc 取消)...";
+    try {
+      await startRecordingShortcut();
+    } catch (err) {
+      this.isRecording = false;
+      this.recordingStatusText = `开启录制失败: ${err}`;
+      console.error("开启录制失败:", err);
+    }
   }
 
-  cancel() {
+  async cancel(notifyBackend = true) {
     this.isRecording = false;
     this.recordingStatusText = "已取消快捷键录制";
-    cancelRecordingShortcut().catch((err) => {
-      console.error("取消录制失败:", err);
-    });
+    if (notifyBackend) {
+      try {
+        await cancelRecordingShortcut();
+      } catch (err) {
+        console.error("取消录制失败:", err);
+      }
+    }
   }
 
   finish(trigger?: TriggerKey) {
@@ -35,14 +119,32 @@ export class ShortcutRecorderState {
     e.preventDefault();
     e.stopPropagation();
 
-    // 如果按下单独的 Escape 键 (无修饰键)，取消录制
-    if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
-      this.cancel();
+    // 单独按下 Esc（无修饰键）直接取消录制
+    if (
+      (e.key === "Escape" || e.code === "Escape") &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      !e.metaKey
+    ) {
+      void this.cancel(true);
       return;
     }
 
-    // 单独修饰键不结束录制，动态提示组合中
-    if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) {
+    // 仅修饰键按下时实时反馈正在按住的组合前缀，不提前结束录制
+    if (
+      ["Control", "Shift", "Alt", "Meta"].includes(e.key) ||
+      [
+        "ControlLeft",
+        "ControlRight",
+        "ShiftLeft",
+        "ShiftRight",
+        "AltLeft",
+        "AltRight",
+        "MetaLeft",
+        "MetaRight",
+      ].includes(e.code)
+    ) {
       const activeMods: string[] = [];
       if (e.ctrlKey) activeMods.push("Ctrl");
       if (e.altKey) activeMods.push("Alt");
@@ -54,57 +156,25 @@ export class ShortcutRecorderState {
       return;
     }
 
-    let primaryKey = "";
-    if (e.key.startsWith("F") && !isNaN(Number(e.key.slice(1)))) {
-      primaryKey = e.key; // F1 ~ F24
-    } else if (e.key === "PrintScreen" || e.code === "PrintScreen") {
-      primaryKey = "PrintScreen";
-    } else if (e.key === " " || e.code === "Space") {
-      primaryKey = "Space";
-    } else if (e.key === "Enter") {
-      primaryKey = "Enter";
-    } else if (e.key === "Tab") {
-      primaryKey = "Tab";
-    } else if (e.key === "Backspace") {
-      primaryKey = "Backspace";
-    } else if (e.key === "Delete") {
-      primaryKey = "Delete";
-    } else if (e.key === "Insert") {
-      primaryKey = "Insert";
-    } else if (e.key === "Home") {
-      primaryKey = "Home";
-    } else if (e.key === "End") {
-      primaryKey = "End";
-    } else if (e.key === "PageUp") {
-      primaryKey = "PageUp";
-    } else if (e.key === "PageDown") {
-      primaryKey = "PageDown";
-    } else if (e.key.length === 1) {
-      primaryKey = e.key.toUpperCase();
-    } else {
-      primaryKey = e.key;
-    }
+    const primaryKey = normalizeDomKey(e);
+    if (!primaryKey) return;
 
-    if (primaryKey) {
-      const parts: string[] = [];
-      if (e.ctrlKey) parts.push("Ctrl");
-      if (e.altKey) parts.push("Alt");
-      if (e.shiftKey) parts.push("Shift");
-      if (e.metaKey) parts.push("Win");
-      parts.push(primaryKey);
-      const combo = parts.join("+");
+    const parts: string[] = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.metaKey) parts.push("Win");
+    parts.push(primaryKey);
+    const combo = parts.join("+");
 
-      const newTrigger: TriggerKey = { type: "Keyboard", value: combo };
-      this.isRecording = false;
-      this.recordingStatusText = `已成功录制快捷键: ${combo}`;
-      cancelRecordingShortcut().catch(() => {});
-      onRecorded(newTrigger);
-    }
+    const trigger: TriggerKey = { type: "Keyboard", value: combo };
+    this.finish(trigger);
+    cancelRecordingShortcut().catch(() => {});
+    onRecorded(trigger);
   }
 
   handleKeyUp(e: KeyboardEvent, onRecorded: (trigger: TriggerKey) => void) {
     if (!this.isRecording) return;
-    // Chromium 在 Windows 下对 PrintScreen 仅发送 keyup
     if (e.key === "PrintScreen" || e.code === "PrintScreen") {
       this.handleKeyDown(e, onRecorded);
     }

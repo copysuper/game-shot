@@ -1,6 +1,6 @@
 //! 输入模块 Tauri IPC 命令接口
 
-use super::service::InputService;
+use super::service::{DeviceStatusPayload, InputService};
 use gameshot_input::model::TriggerKey;
 use tauri::{AppHandle, Runtime, State};
 
@@ -42,9 +42,14 @@ pub async fn get_current_shortcut(
 
 /// 查询当前是否处于按键录制状态
 #[tauri::command]
-pub async fn is_recording(
-    input_service: State<'_, InputService>,
-) -> Result<bool, String> {
+pub async fn is_recording(input_service: State<'_, InputService>) -> Result<bool, String> {
     Ok(input_service.is_recording())
 }
 
+/// 获取当前手柄输入设备实时连接状态
+#[tauri::command]
+pub async fn get_device_status(
+    input_service: State<'_, InputService>,
+) -> Result<DeviceStatusPayload, String> {
+    Ok(input_service.get_device_status())
+}

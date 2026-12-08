@@ -29,8 +29,13 @@ impl ConfigService {
 
         let loaded_config = if config_path.exists() {
             match Self::read_config_from_disk(&config_path) {
-                Ok(cfg) => {
+                Ok(mut cfg) => {
                     info!("📁 [ConfigService] 成功从本地加载配置: {:?}", config_path);
+                    if cfg.filename_template == "{game}_{date}_{time}{hdr}" {
+                        cfg.filename_template = "{game}_{date}_{time}_{hdr}".to_string();
+                        info!("🔄 [ConfigService] 已自动迁移旧版文件名模版为标准占位符格式: {{game}}_{{date}}_{{time}}_{{hdr}}");
+                        let _ = Self::write_config_to_disk(&config_path, &cfg);
+                    }
                     cfg
                 }
                 Err(err) => {
@@ -55,7 +60,10 @@ impl ConfigService {
 
     /// 获取当前生效的全局配置快照
     pub fn get_config(&self) -> AppConfig {
-        self.config.read().unwrap().clone()
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// 获取内部共享引用 (供其他模块如 Capture/Input 直接读写)
@@ -69,7 +77,7 @@ impl ConfigService {
         Self::write_config_to_disk(&self.config_path, &new_config)?;
 
         {
-            let mut guard = self.config.write().unwrap();
+            let mut guard = self.config.write().unwrap_or_else(|e| e.into_inner());
             *guard = new_config.clone();
         }
 

@@ -9,7 +9,7 @@ use service::InputService;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager, Runtime};
 
-/// 构造并初始化输入插件
+/// 构造并初始化输入插件（仅托管状态，命令统一由 lib.rs 微内核挂载）
 pub fn init<R: Runtime>(config: ConfigService, capture: CaptureService) -> TauriPlugin<R> {
     Builder::new("input")
         .setup(move |app, _api| {
@@ -17,12 +17,5 @@ pub fn init<R: Runtime>(config: ConfigService, capture: CaptureService) -> Tauri
             app.manage(service);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            commands::start_recording_shortcut,
-            commands::cancel_recording_shortcut,
-            commands::set_shortcut,
-            commands::get_current_shortcut,
-            commands::is_recording,
-        ])
         .build()
 }

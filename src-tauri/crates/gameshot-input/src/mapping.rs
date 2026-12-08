@@ -122,6 +122,28 @@ pub fn vk_to_string(vk: u32) -> Option<String> {
         0x09 => "Tab",
         0x1B => "Escape",
         0x08 => "Backspace",
+        0x14 => "CapsLock",
+        0x90 => "NumLock",
+        0x5D => "Apps",
+        0xE2 => "Oem102",
+        0xA6 => "BrowserBack",
+        0xA7 => "BrowserForward",
+        0xA8 => "BrowserRefresh",
+        0xA9 => "BrowserStop",
+        0xAA => "BrowserSearch",
+        0xAB => "BrowserFavorites",
+        0xAC => "BrowserHome",
+        0xAD => "VolumeMute",
+        0xAE => "VolumeDown",
+        0xAF => "VolumeUp",
+        0xB0 => "MediaNext",
+        0xB1 => "MediaPrev",
+        0xB2 => "MediaStop",
+        0xB3 => "MediaPlayPause",
+        0xB4 => "LaunchMail",
+        0xB5 => "LaunchMedia",
+        0xB6 => "LaunchApp1",
+        0xB7 => "LaunchApp2",
         0x70..=0x87 => {
             return Some(format!("F{}", vk - 0x70 + 1));
         }
@@ -217,6 +239,33 @@ pub fn string_to_vk(name: &str) -> Option<u32> {
         "TAB" => Some(0x09),
         "ESCAPE" | "ESC" => Some(0x1B),
         "BACKSPACE" => Some(0x08),
+        "CAPSLOCK" => Some(0x14),
+        "NUMLOCK" => Some(0x90),
+        "APPS" | "CONTEXTMENU" => Some(0x5D),
+        "OEM102" => Some(0xE2),
+        "BROWSERBACK" => Some(0xA6),
+        "BROWSERFORWARD" => Some(0xA7),
+        "BROWSERREFRESH" => Some(0xA8),
+        "BROWSERSTOP" => Some(0xA9),
+        "BROWSERSEARCH" => Some(0xAA),
+        "BROWSERFAVORITES" => Some(0xAB),
+        "BROWSERHOME" => Some(0xAC),
+        "VOLUMEMUTE" => Some(0xAD),
+        "VOLUMEDOWN" => Some(0xAE),
+        "VOLUMEUP" => Some(0xAF),
+        "MEDIANEXT" => Some(0xB0),
+        "MEDIAPREV" => Some(0xB1),
+        "MEDIASTOP" => Some(0xB2),
+        "MEDIAPLAYPAUSE" => Some(0xB3),
+        "LAUNCHMAIL" => Some(0xB4),
+        "LAUNCHMEDIA" => Some(0xB5),
+        "LAUNCHAPP1" => Some(0xB6),
+        "LAUNCHAPP2" => Some(0xB7),
+        "NUMMULTIPLY" => Some(0x6A),
+        "NUMADD" => Some(0x6B),
+        "NUMSUBTRACT" => Some(0x6D),
+        "NUMDECIMAL" => Some(0x6E),
+        "NUMDIVIDE" => Some(0x6F),
         s if s.starts_with('F') && s[1..].parse::<u32>().is_ok() => {
             let num: u32 = s[1..].parse().unwrap();
             if (1..=24).contains(&num) {
@@ -281,6 +330,60 @@ pub fn parse_combo_for_hotkey(combo: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
     vk.map(|v| (mods | MOD_NOREPEAT, v))
 }
 
+pub const MOD_BIT_CTRL: u8 = 1 << 0;
+pub const MOD_BIT_ALT: u8 = 1 << 1;
+pub const MOD_BIT_SHIFT: u8 = 1 << 2;
+pub const MOD_BIT_WIN: u8 = 1 << 3;
+
+/// 判断组合键是否包含修饰键（仅带修饰键的组合键才注册 RegisterHotKey，避免单键如 F12 吞掉游戏按键）
+pub fn should_register_system_hotkey(combo: &str) -> bool {
+    combo.split('+').any(|part| {
+        matches!(
+            part.trim().to_uppercase().as_str(),
+            "CTRL" | "CONTROL" | "ALT" | "MENU" | "SHIFT" | "WIN" | "WINDOWS" | "SUPER"
+        )
+    })
+}
+
+/// 将键盘触发器紧凑编码为 64-bit 原子值（供 WH_KEYBOARD_LL 零锁 O(1) 快速判定）
+///
+/// 布局：bit 63 = 有效标志位；bits 32..36 = 修饰键掩码；bits 0..32 = 虚拟键码 (VK)
+pub fn pack_keyboard_trigger(trigger: &TriggerKey) -> u64 {
+    let TriggerKey::Keyboard(ref combo) = trigger else {
+        return 0;
+    };
+    let mut mod_mask: u8 = 0;
+    let mut vk: Option<u32> = None;
+    for part in combo.split('+').map(|s| s.trim()) {
+        match part.to_uppercase().as_str() {
+            "CTRL" | "CONTROL" => mod_mask |= MOD_BIT_CTRL,
+            "ALT" | "MENU" => mod_mask |= MOD_BIT_ALT,
+            "SHIFT" => mod_mask |= MOD_BIT_SHIFT,
+            "WIN" | "WINDOWS" | "SUPER" => mod_mask |= MOD_BIT_WIN,
+            other => {
+                if let Some(v) = string_to_vk(other) {
+                    vk = Some(v);
+                }
+            }
+        }
+    }
+    match vk {
+        Some(v) => (1u64 << 63) | ((mod_mask as u64) << 32) | (v as u64),
+        None => 0,
+    }
+}
+
+/// 解包 64-bit 键盘触发器缓存为 `(mod_mask, vk)`
+#[inline(always)]
+pub fn unpack_keyboard_trigger(packed: u64) -> Option<(u8, u32)> {
+    if (packed >> 63) == 0 {
+        return None;
+    }
+    let mods = ((packed >> 32) & 0x0F) as u8;
+    let vk = (packed & 0xFFFF_FFFF) as u32;
+    Some((mods, vk))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,5 +420,34 @@ mod tests {
 
         let (_, vk_f11) = parse_combo_for_hotkey("F11").unwrap();
         assert_eq!(vk_f11, 0x7A);
+    }
+
+    #[test]
+    fn test_numpad_and_packed_trigger() {
+        assert_eq!(string_to_vk("NumMultiply"), Some(0x6A));
+        assert_eq!(string_to_vk("NumDivide"), Some(0x6F));
+
+        let kb = TriggerKey::Keyboard("Ctrl+Shift+S".to_string());
+        let packed = pack_keyboard_trigger(&kb);
+        let (mods, vk) = unpack_keyboard_trigger(packed).unwrap();
+        assert_eq!(mods, MOD_BIT_CTRL | MOD_BIT_SHIFT);
+        assert_eq!(vk, b'S' as u32);
+
+        assert_eq!(unpack_keyboard_trigger(pack_keyboard_trigger(&TriggerKey::xbox_share())), None);
+        assert!(!should_register_system_hotkey("F12"));
+        assert!(should_register_system_hotkey("Ctrl+Shift+S"));
+    }
+
+    #[test]
+    fn test_extended_vk_roundtrip() {
+        let extended_vks = [
+            0x14u32, 0x90, 0x5D, 0xE2, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF,
+            0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7,
+        ];
+        for vk in extended_vks {
+            let name = vk_to_string(vk).expect("vk_to_string should map vk");
+            assert_eq!(string_to_vk(&name), Some(vk), "roundtrip failed for {name}");
+        }
+        assert_eq!(string_to_vk("ContextMenu"), Some(0x5D));
     }
 }

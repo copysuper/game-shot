@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { CaptureFinishedPayload } from "$lib/api/types";
+  import { getThumbnailUrl } from "$lib/api/capture";
   import { openCaptureFolder, openFileInViewer } from "$lib/api/system";
+  import { appState } from "$lib/stores/appState.svelte";
   import {
     Images,
     FolderOpen,
@@ -11,23 +12,33 @@
     Copy,
     Check,
     Calendar,
-    HardDrive,
-    Sparkles
+    RefreshCw
   } from "lucide-svelte";
 
-  let {
-    captures,
-    onSelectCaptureForPreview
-  }: {
-    captures: CaptureFinishedPayload[];
-    onSelectCaptureForPreview: (capture: CaptureFinishedPayload) => void;
-  } = $props();
+  const captures = $derived(appState.recentCaptures);
 
   let searchQuery = $state("");
   let selectedCategory = $state<string>("ALL");
   let copiedId = $state<string | null>(null);
+  let isRefreshing = $state(false);
 
-  // 提取去重游戏分类列表
+  const autoRefresh = $derived(appState.config?.gallery_auto_refresh ?? true);
+  const refreshIntervalSecs = $derived(
+    Math.min(300, Math.max(3, appState.config?.gallery_refresh_interval_secs ?? 5))
+  );
+
+  $effect(() => {
+    void appState.refreshCaptures(1000);
+    if (!autoRefresh) return;
+    const ms = refreshIntervalSecs * 1000;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void appState.refreshCaptures();
+      }
+    }, ms);
+    return () => clearInterval(timer);
+  });
+
   let availableCategories = $derived.by(() => {
     const set = new Set<string>();
     captures.forEach((c) => {
@@ -36,11 +47,9 @@
     return Array.from(set);
   });
 
-  // 根据分类与搜索关键词过滤
   let filteredCaptures = $derived.by(() => {
     return captures.filter((item) => {
-      const matchCategory =
-        selectedCategory === "ALL" || item.game_name === selectedCategory;
+      const matchCategory = selectedCategory === "ALL" || item.game_name === selectedCategory;
       const matchSearch =
         searchQuery.trim() === "" ||
         item.game_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -48,6 +57,12 @@
       return matchCategory && matchSearch;
     });
   });
+
+  async function refreshGallery() {
+    isRefreshing = true;
+    await appState.refreshCaptures();
+    isRefreshing = false;
+  }
 
   async function copyPath(id: string, path: string, e: MouseEvent) {
     e.stopPropagation();
@@ -77,8 +92,7 @@
       <span class="text-xs text-[var(--text-muted)] font-mono">({filteredCaptures.length} / {captures.length})</span>
     </div>
 
-    <!-- 搜索输入框与快速定位文件夹 -->
-    <div class="flex items-center space-x-2.5 flex-1 max-w-md justify-end">
+    <div class="flex items-center space-x-2 flex-1 max-w-lg justify-end">
       <div class="relative flex-1 max-w-xs">
         <Search size={14} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
         <input
@@ -87,6 +101,43 @@
           bind:value={searchQuery}
           class="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-[var(--bg-subtle)] border border-[var(--border-subtle)] focus:border-sky-500 focus:outline-none text-[var(--text-primary)] placeholder-[var(--text-muted)] transition-colors"
         />
+      </div>
+
+      <button
+        onclick={refreshGallery}
+        disabled={isRefreshing}
+        class="p-1.5 rounded-lg interactive-chip cursor-pointer shrink-0 disabled:opacity-50"
+        title="立即重新扫描截图目录"
+      >
+        <RefreshCw size={14} class={isRefreshing ? "animate-spin text-sky-400" : ""} />
+      </button>
+
+      <div class="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] overflow-hidden shrink-0">
+        <button
+          onclick={() => appState.patchConfig({ gallery_auto_refresh: !autoRefresh })}
+          class="flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer {autoRefresh ? 'text-sky-500 dark:text-sky-400 bg-sky-500/10' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}"
+          title="切换相册定时自动刷新（进入相册或切回窗口时也会同步刷新）"
+        >
+          <span class="w-1.5 h-1.5 rounded-full {autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-400/50'}"></span>
+          <span>自动刷新</span>
+        </button>
+        {#if autoRefresh}
+          <select
+            aria-label="自动刷新间隔"
+            value={String(refreshIntervalSecs)}
+            onchange={(e) =>
+              appState.patchConfig({
+                gallery_refresh_interval_secs: Number((e.currentTarget as HTMLSelectElement).value)
+              })}
+            class="px-1.5 py-1.5 text-[11px] font-mono bg-transparent border-l border-[var(--border-subtle)] text-[var(--text-secondary)] focus:outline-none cursor-pointer"
+            title="相册自动刷新间隔"
+          >
+            <option value="3" class="bg-[var(--bg-card)] text-[var(--text-primary)]">3s</option>
+            <option value="5" class="bg-[var(--bg-card)] text-[var(--text-primary)]">5s</option>
+            <option value="15" class="bg-[var(--bg-card)] text-[var(--text-primary)]">15s</option>
+            <option value="30" class="bg-[var(--bg-card)] text-[var(--text-primary)]">30s</option>
+          </select>
+        {/if}
       </div>
 
       <button
@@ -100,8 +151,8 @@
     </div>
   </div>
 
-  <!-- 分类筛选器 (按游戏/全部) -->
-  <div class="flex items-center space-x-2 overflow-x-auto pb-1 scrollbar-none">
+  <!-- 分类筛选器 -->
+  <div class="flex items-center space-x-2 overflow-x-auto pb-1">
     <div class="flex items-center space-x-1.5 text-xs text-[var(--text-muted)] shrink-0 mr-1">
       <Filter size={13} />
       <span>分类:</span>
@@ -124,42 +175,43 @@
     {/each}
   </div>
 
-  <!-- 截图网格瀑布流展示 -->
+  <!-- 截图网格展示 -->
   {#if filteredCaptures.length > 0}
     <div class="grid grid-cols-3 gap-4">
       {#each filteredCaptures as item (item.id)}
+        {@const thumbSrc = item.thumbnail_base64 || getThumbnailUrl(item.file_path)}
         <div
           role="button"
           tabindex="0"
           class="group relative rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-sky-500/50 hover:shadow-lg transition-all cursor-pointer flex flex-col"
-          onclick={() => onSelectCaptureForPreview(item)}
+          onclick={() => (appState.previewCapture = item)}
           onkeydown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
+            if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
-              onSelectCaptureForPreview(item);
+              appState.previewCapture = item;
             }
           }}
         >
-          <!-- 缩略图区域 -->
           <div class="aspect-video bg-black/40 overflow-hidden relative flex items-center justify-center">
-            {#if item.thumbnail_base64}
-              <img
-                src={item.thumbnail_base64}
-                alt={item.game_name}
-                class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-              />
-            {:else}
-              <Images size={28} class="text-[var(--text-muted)]" />
+            <img
+              src={thumbSrc}
+              alt={item.game_name}
+              loading="lazy"
+              class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            />
+            {#if item.is_hdr}
+              <span class="absolute top-2 left-2 text-[9px] px-1.5 py-0.5 rounded tag-amber font-mono font-semibold backdrop-blur-sm">
+                HDR
+              </span>
             {/if}
 
-            <!-- 悬浮操作微浮层 -->
             <div class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center space-x-2 p-2">
               <button
                 onclick={(e) => {
                   e.stopPropagation();
-                  onSelectCaptureForPreview(item);
+                  appState.previewCapture = item;
                 }}
-                class="p-2 rounded-lg bg-white/20 hover:bg-white/30 text-white backdrop-blur-sm transition-all"
+                class="p-2 rounded-lg bg-white/20 hover:bg-white/30 text-white backdrop-blur-sm transition-all cursor-pointer"
                 title="大图全屏预览"
               >
                 <Maximize2 size={15} />
@@ -167,7 +219,7 @@
 
               <button
                 onclick={(e) => handleOpenViewer(item.file_path, e)}
-                class="p-2 rounded-lg bg-sky-600/80 hover:bg-sky-600 text-white backdrop-blur-sm transition-all"
+                class="p-2 rounded-lg bg-sky-600/80 hover:bg-sky-600 text-white backdrop-blur-sm transition-all cursor-pointer"
                 title="使用系统默认看图器打开"
               >
                 <ExternalLink size={15} />
@@ -175,7 +227,7 @@
 
               <button
                 onclick={(e) => copyPath(item.id, item.file_path, e)}
-                class="p-2 rounded-lg bg-white/20 hover:bg-white/30 text-white backdrop-blur-sm transition-all"
+                class="p-2 rounded-lg bg-white/20 hover:bg-white/30 text-white backdrop-blur-sm transition-all cursor-pointer"
                 title="复制文件路径"
               >
                 {#if copiedId === item.id}
@@ -187,7 +239,6 @@
             </div>
           </div>
 
-          <!-- 卡片元数据信息 -->
           <div class="p-3 bg-[var(--bg-card)] flex flex-col justify-between flex-1 space-y-1.5">
             <div class="flex items-center justify-between">
               <span class="font-semibold text-xs text-[var(--text-primary)] truncate max-w-[150px]">
@@ -210,7 +261,6 @@
       {/each}
     </div>
   {:else}
-    <!-- 空白占位状态 -->
     <div class="glass-panel p-12 text-center space-y-3">
       <Images size={36} class="mx-auto text-[var(--text-muted)] opacity-50" />
       <h3 class="font-semibold text-sm text-[var(--text-primary)]">相册暂无匹配的截图</h3>

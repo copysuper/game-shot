@@ -1,15 +1,17 @@
 <script lang="ts">
+  import type { TriggerKey } from "$lib/api/types";
+  import { openGameBarSettings } from "$lib/api/system";
   import {
     Volume2,
     Eye,
-    Power,
     Minimize2,
     ShieldAlert,
     ShieldCheck,
     RotateCcw,
     Sliders,
     FileCode,
-    HelpCircle
+    ExternalLink,
+    Info
   } from "lucide-svelte";
 
   let {
@@ -20,7 +22,9 @@
     closeToTray,
     autostart,
     silentAutostart,
+    shortcut,
     gameDvrEnabled = true,
+    gameDvrChangedNotice = null,
     onToggleSound,
     onChangeVolume,
     onToggleOsd,
@@ -37,7 +41,9 @@
     closeToTray: boolean;
     autostart: boolean;
     silentAutostart: boolean;
+    shortcut: TriggerKey;
     gameDvrEnabled?: boolean;
+    gameDvrChangedNotice?: string | null;
     onToggleSound: (enabled: boolean) => void;
     onChangeVolume: (vol: number) => void;
     onToggleOsd: (enabled: boolean) => void;
@@ -47,6 +53,12 @@
     onToggleSilentAutostart: (enabled: boolean) => void;
     onToggleGameDvr: (enabled: boolean) => void;
   } = $props();
+
+  const isUsingXboxShare = $derived(
+    shortcut.type === "Gamepad" &&
+      shortcut.value.byte_offset === 12 &&
+      shortcut.value.bit_mask === 0x08
+  );
 </script>
 
 <div class="glass-panel p-5 space-y-4">
@@ -84,7 +96,7 @@
             max="100"
             value={feedbackSoundVolume}
             oninput={(e) => onChangeVolume(Number((e.target as HTMLInputElement).value))}
-            class="w-full accent-sky-500 h-1 bg-white/10 rounded cursor-pointer"
+            class="w-full accent-sky-500 h-1 bg-[var(--bg-interactive)] rounded cursor-pointer"
           />
         </div>
       {/if}
@@ -111,7 +123,7 @@
             {#each [40, 80, 120] as dur}
               <button
                 onclick={() => onChangeOsdDuration(dur)}
-                class="px-1.5 py-0.5 rounded text-[10px] transition-colors {feedbackOsdDurationMs === dur ? 'tag-emerald font-semibold' : 'interactive-chip'}"
+                class="px-1.5 py-0.5 rounded text-[10px] cursor-pointer transition-colors {feedbackOsdDurationMs === dur ? 'tag-emerald font-semibold' : 'interactive-chip'}"
               >
                 {dur}ms
               </button>
@@ -122,7 +134,7 @@
     </div>
   </div>
 
-  <!-- 窗口关闭行为选项 (解决需求: 关闭是最小化还是关闭软件) -->
+  <!-- 窗口关闭行为选项 -->
   <div class="p-3 rounded-lg bg-[var(--input-bg)] border border-[var(--border-subtle)] space-y-2.5">
     <div class="space-y-0.5">
       <div class="flex items-center space-x-1.5 text-xs font-medium text-[var(--text-primary)]">
@@ -194,65 +206,94 @@
     </label>
   </div>
 
-  <!-- Windows Game Bar 注册表接管优化卡片 -->
-  <div class="p-3.5 rounded-lg border transition-all {gameDvrEnabled ? 'bg-[var(--tag-amber-bg)] border-[var(--tag-amber-border)]' : 'bg-[var(--tag-emerald-bg)] border-[var(--tag-emerald-border)]'} space-y-3">
-    <div class="flex items-start justify-between">
+  <!-- Windows Game Bar 共存与可选 HKCU 优化卡片 -->
+  <div
+    class="p-3.5 rounded-lg border transition-all space-y-3 {isUsingXboxShare && gameDvrEnabled
+      ? 'bg-[var(--tag-amber-bg)] border-[var(--tag-amber-border)]'
+      : !gameDvrEnabled
+        ? 'bg-[var(--tag-emerald-bg)] border-[var(--tag-emerald-border)]'
+        : 'bg-[var(--bg-subtle)] border-[var(--border-subtle)]'}"
+  >
+    <div class="flex items-start justify-between gap-2">
       <div class="flex items-center space-x-2">
-        {#if gameDvrEnabled}
+        {#if isUsingXboxShare && gameDvrEnabled}
           <ShieldAlert size={17} class="text-amber-500 dark:text-amber-400 shrink-0" />
-        {:else}
+        {:else if !gameDvrEnabled}
           <ShieldCheck size={17} class="text-emerald-500 dark:text-emerald-400 shrink-0" />
+        {:else}
+          <Info size={17} class="text-sky-400 shrink-0" />
         {/if}
         <div>
-          <div class="text-xs font-semibold text-[var(--text-primary)]">Windows Game Bar 截图冲突优化</div>
-          <div class="text-[10px] text-[var(--text-muted)]">底层注册表 AppCaptureEnabled 深度优化</div>
+          <div class="text-xs font-semibold text-[var(--text-primary)]">
+            Windows Game Bar 截图冲突管理
+            {#if !isUsingXboxShare}
+              <span class="text-[10px] font-normal text-[var(--text-muted)]">(当前未使用 Xbox Share 键，可按需配置)</span>
+            {/if}
+          </div>
+          <div class="text-[10px] text-[var(--text-muted)]">系统设置引导 & 当前用户 (HKCU) 级 GameDVR 开关</div>
         </div>
       </div>
 
       {#if gameDvrEnabled}
-        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 text-amber-500 dark:text-amber-300 border border-amber-500/30">
-          <span class="w-1.5 h-1.5 rounded-full bg-amber-400 mr-1.5"></span>
-          系统截图已启用 (易双重触发)
+        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 text-amber-500 dark:text-amber-300 border border-amber-500/30 shrink-0">
+          系统 GameDVR 已启用
         </span>
       {:else}
-        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30">
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5"></span>
-          已彻底禁用 (推荐，GameShot独占)
+        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 shrink-0">
+          已禁用系统重复截图
         </span>
       {/if}
     </div>
 
-    <!-- 标示说明与原理阐述 -->
     <div class="text-[11px] leading-relaxed text-[var(--text-secondary)] space-y-1.5">
       <p>
-        Windows 默认的 Xbox Game DVR 会抢占手柄 Share 键与系统截图通道，并后台压缩生成画质较差的 SDR 副本，造成游戏掉帧与双重截图。通过直接修改注册表可彻底关闭其截屏服务，让 GameShot 独占原生 HDR/SDR 高保真输出。
+        Windows 11 会把 Xbox 手柄物理 Share 键硬绑定给 Game Bar 截图，且系统设置界面已移除总开关。您可以先在系统设置关闭后台捕获，或手动授权修改以下两个仅针对<strong>当前用户 (HKCU)</strong> 的键值：
       </p>
-      <div class="p-2 rounded bg-[var(--code-bg)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)] flex items-center justify-between">
+      <div class="p-2 rounded bg-[var(--code-bg)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)] space-y-0.5">
         <div class="flex items-center space-x-1.5 truncate">
-          <FileCode size={13} class="shrink-0 text-sky-400" />
-          <span class="truncate">HKCU\...\GameDVR\AppCaptureEnabled = {gameDvrEnabled ? '1 (默认)' : '0 (已优化)'}</span>
+          <FileCode size={12} class="shrink-0 text-sky-400" />
+          <span class="truncate">HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR\AppCaptureEnabled = {gameDvrEnabled ? "1" : "0"}</span>
         </div>
-        <span class="shrink-0 ml-2 text-[10px] text-sky-400/80">修改后需重启生效</span>
+        <div class="pl-4 truncate">
+          HKCU\System\GameConfigStore\GameDVR_Enabled = {gameDvrEnabled ? "1" : "0"}
+        </div>
       </div>
     </div>
 
-    <!-- 底部操作按钮 -->
-    <div class="flex items-center justify-end pt-1">
+    {#if gameDvrChangedNotice}
+      <div class="p-2.5 rounded-md tag-sky text-[11px] flex items-start space-x-2">
+        <Info size={14} class="shrink-0 mt-0.5" />
+        <span>{gameDvrChangedNotice}</span>
+      </div>
+    {/if}
+
+    <div class="flex items-center justify-end space-x-2 pt-1">
+      <button
+        type="button"
+        onclick={() => openGameBarSettings()}
+        class="interactive-chip flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer"
+      >
+        <ExternalLink size={13} />
+        <span>打开 Windows 捕获设置</span>
+      </button>
+
       {#if gameDvrEnabled}
         <button
+          type="button"
           onclick={() => onToggleGameDvr(false)}
           class="btn-primary flex items-center space-x-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer shadow-sm"
         >
           <Sliders size={13} />
-          <span>一键修改注册表禁用 Game Bar 截图</span>
+          <span>禁用 Game Bar 截图 (HKCU)</span>
         </button>
       {:else}
         <button
+          type="button"
           onclick={() => onToggleGameDvr(true)}
           class="interactive-chip flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer"
         >
           <RotateCcw size={13} />
-          <span>恢复系统默认设置 (设为 1)</span>
+          <span>恢复系统默认 (设为 1)</span>
         </button>
       {/if}
     </div>

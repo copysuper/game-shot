@@ -12,12 +12,14 @@
   let {
     shortcut,
     isRecording = false,
+    recordingStatusText = "",
     onStartRecording,
     onCancelRecording,
     onSetPreset
   }: {
     shortcut: TriggerKey;
     isRecording: boolean;
+    recordingStatusText?: string;
     onStartRecording: () => void;
     onCancelRecording: () => void;
     onSetPreset: (preset: TriggerKey) => void;
@@ -71,7 +73,10 @@
       </button>
     {:else}
       <button
-        onclick={onStartRecording}
+        onclick={(e) => {
+          (e.currentTarget as HTMLButtonElement).blur();
+          onStartRecording();
+        }}
         class="btn-primary flex items-center space-x-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium cursor-pointer"
       >
         <Radio size={14} class="animate-pulse" />
@@ -88,7 +93,7 @@
           <Radio size={20} class="animate-spin" />
         </div>
         <div>
-          <div class="font-medium text-sm text-[var(--text-primary)]">正在等待手柄或键盘信号...</div>
+          <div class="font-medium text-sm text-[var(--text-primary)]">{recordingStatusText || "正在等待手柄或键盘信号..."}</div>
           <div class="text-xs text-[var(--text-secondary)] mt-0.5">请按下手柄按键/联动组合（如按住 LB+RB 松开、Share 键）或键盘按键（如 F12、Ctrl+Shift+S）</div>
         </div>
       </div>

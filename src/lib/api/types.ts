@@ -37,6 +37,7 @@ export interface DisplayInfo {
   width: number;
   height: number;
   monitor_name: string;
+  sdr_white_nits?: number;
 }
 
 export interface AppConfig {
@@ -56,6 +57,8 @@ export interface AppConfig {
   close_to_tray: boolean;
   autostart: boolean;
   silent_autostart: boolean;
+  gallery_auto_refresh: boolean;
+  gallery_refresh_interval_secs: number;
   image_format?: SdrFormat;
 }
 

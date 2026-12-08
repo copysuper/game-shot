@@ -24,11 +24,21 @@ export async function isRecording(): Promise<boolean> {
   return await invoke<boolean>("is_recording");
 }
 
+export async function getDeviceStatus(): Promise<DeviceStatusPayload> {
+  return await invoke<DeviceStatusPayload>("get_device_status");
+}
+
 export async function onShortcutRecorded(
   callback: (key: TriggerKey) => void
 ): Promise<UnlistenFn> {
   return await listen<TriggerKey>("game-shot://shortcut-recorded", (event) => {
     callback(event.payload);
+  });
+}
+
+export async function onRecordingCancelled(callback: () => void): Promise<UnlistenFn> {
+  return await listen("game-shot://recording-cancelled", () => {
+    callback();
   });
 }
 
