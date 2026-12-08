@@ -22,6 +22,7 @@
     closeToTray,
     autostart,
     silentAutostart,
+    autostartError = null,
     shortcut,
     gameDvrEnabled = true,
     gameDvrChangedNotice = null,
@@ -41,6 +42,7 @@
     closeToTray: boolean;
     autostart: boolean;
     silentAutostart: boolean;
+    autostartError?: string | null;
     shortcut: TriggerKey;
     gameDvrEnabled?: boolean;
     gameDvrChangedNotice?: string | null;
@@ -49,10 +51,26 @@
     onToggleOsd: (enabled: boolean) => void;
     onChangeOsdDuration: (ms: number) => void;
     onToggleCloseToTray: (enabled: boolean) => void;
-    onToggleAutostart: (enabled: boolean) => void;
-    onToggleSilentAutostart: (enabled: boolean) => void;
+    onToggleAutostart: (enabled: boolean) => Promise<boolean> | boolean | void;
+    onToggleSilentAutostart: (enabled: boolean) => Promise<boolean> | boolean | void;
     onToggleGameDvr: (enabled: boolean) => void;
   } = $props();
+
+  async function handleAutostartChange(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const ok = await onToggleAutostart(input.checked);
+    if (ok === false) {
+      input.checked = autostart;
+    }
+  }
+
+  async function handleSilentAutostartChange(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const ok = await onToggleSilentAutostart(input.checked);
+    if (ok === false) {
+      input.checked = silentAutostart;
+    }
+  }
 
   const isUsingXboxShare = $derived(
     shortcut.type === "Gamepad" &&
@@ -178,32 +196,41 @@
   </div>
 
   <!-- 开机自启设置 -->
-  <div class="grid grid-cols-2 gap-2 pt-1 border-t border-[var(--border-subtle)]">
-    <label class="flex items-center space-x-2.5 p-2.5 rounded-lg interactive-chip cursor-pointer">
-      <input
-        type="checkbox"
-        checked={autostart}
-        onchange={(e) => onToggleAutostart((e.target as HTMLInputElement).checked)}
-        class="accent-sky-500 w-3.5 h-3.5"
-      />
-      <div>
-        <div class="text-xs text-[var(--text-primary)] font-medium">开机自动启动</div>
-        <div class="text-[10px] text-[var(--text-muted)]">登录 Windows 时自动运行 GameShot</div>
-      </div>
-    </label>
+  <div class="space-y-2 pt-1 border-t border-[var(--border-subtle)]">
+    <div class="grid grid-cols-2 gap-2">
+      <label class="flex items-center space-x-2.5 p-2.5 rounded-lg interactive-chip cursor-pointer">
+        <input
+          type="checkbox"
+          checked={autostart}
+          onchange={handleAutostartChange}
+          class="accent-sky-500 w-3.5 h-3.5"
+        />
+        <div>
+          <div class="text-xs text-[var(--text-primary)] font-medium">开机自动启动</div>
+          <div class="text-[10px] text-[var(--text-muted)]">登录 Windows 时自动运行 GameShot</div>
+        </div>
+      </label>
 
-    <label class="flex items-center space-x-2.5 p-2.5 rounded-lg interactive-chip cursor-pointer {autostart ? '' : 'opacity-40 pointer-events-none'}">
-      <input
-        type="checkbox"
-        checked={silentAutostart}
-        onchange={(e) => onToggleSilentAutostart((e.target as HTMLInputElement).checked)}
-        class="accent-sky-500 w-3.5 h-3.5"
-      />
-      <div>
-        <div class="text-xs text-[var(--text-primary)] font-medium">自启时静默常驻</div>
-        <div class="text-[10px] text-[var(--text-muted)]">开机自启时不弹窗，直接托盘待命</div>
+      <label class="flex items-center space-x-2.5 p-2.5 rounded-lg interactive-chip cursor-pointer {autostart ? '' : 'opacity-40 pointer-events-none'}">
+        <input
+          type="checkbox"
+          checked={silentAutostart}
+          onchange={handleSilentAutostartChange}
+          class="accent-sky-500 w-3.5 h-3.5"
+        />
+        <div>
+          <div class="text-xs text-[var(--text-primary)] font-medium">自启时静默常驻</div>
+          <div class="text-[10px] text-[var(--text-muted)]">开机自启时不弹窗，直接托盘待命</div>
+        </div>
+      </label>
+    </div>
+
+    {#if autostartError}
+      <div class="p-2.5 rounded-md bg-[var(--tag-amber-bg)] border border-[var(--tag-amber-border)] text-[11px] text-[var(--text-primary)] flex items-start space-x-2">
+        <ShieldAlert size={14} class="shrink-0 mt-0.5 text-amber-500 dark:text-amber-400" />
+        <span>{autostartError}</span>
       </div>
-    </label>
+    {/if}
   </div>
 
   <!-- Windows Game Bar 共存与可选 HKCU 优化卡片 -->

@@ -54,6 +54,8 @@ pub fn setup_tray_and_startup<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dy
     // 若携带 --silent 启动参数且配置开启了静默自启，隐藏主窗口并修剪内存
     let is_silent_arg = std::env::args().any(|arg| arg == "--silent");
     let config = app.state::<ConfigService>().get_config();
+    app.state::<SystemService>()
+        .reconcile_autostart_on_startup(config.autostart, config.silent_autostart);
     if is_silent_arg && config.silent_autostart {
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.hide();

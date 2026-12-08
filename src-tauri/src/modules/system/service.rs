@@ -3,9 +3,11 @@
 use std::path::Path;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_opener::OpenerExt;
-use tracing::info;
+use tracing::{error, info, warn};
 use windows::core::{w, HRESULT, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, RPC_E_CHANGED_MODE, S_FALSE, S_OK,
+};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
     COINIT_APARTMENTTHREADED,
@@ -16,7 +18,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_SZ,
+    HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_BINARY, REG_DWORD, REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_INFORMATION,
@@ -27,7 +29,11 @@ use windows::Win32::UI::Shell::{
 };
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const STARTUP_APPROVED_RUN_KEY: PCWSTR =
+    w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
 const APP_NAME: PCWSTR = w!("GameShot");
+/// Windows StartupApproved 启用状态字节序列 (首字节 0x02 表示允许开机启动)
+const STARTUP_APPROVED_ENABLED: [u8; 12] = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 const GAMEDVR_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR");
 const GAMECONFIGSTORE_KEY: PCWSTR = w!("System\\GameConfigStore");
@@ -149,22 +155,28 @@ impl SystemService {
         unsafe {
             let mut key = Default::default();
             if enable {
-                let current_exe = std::env::current_exe()
-                    .map_err(|e| format!("获取当前可执行文件路径失败: {:?}", e))?;
-                let exe_str = if silent {
-                    format!("\"{}\" --silent", current_exe.to_string_lossy())
-                } else {
-                    format!("\"{}\"", current_exe.to_string_lossy())
-                };
+                let current_exe = std::env::current_exe().map_err(|e| {
+                    let msg = format!("获取当前可执行文件路径失败: {:?}", e);
+                    error!("❌ [SystemService] {}", msg);
+                    msg
+                })?;
+                let exe_str = build_autostart_command(&current_exe, silent);
                 let exe_utf16: Vec<u16> =
                     exe_str.encode_utf16().chain(std::iter::once(0)).collect();
 
-                let status =
+                // 安全保证: RUN_KEY 与 APP_NAME 均为以 NUL 结尾的静态 UTF-16 常量；key 由当前函数独占关闭
+                let mut status =
                     RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, Some(0), KEY_WRITE, &mut key);
+                if status == ERROR_FILE_NOT_FOUND {
+                    status = RegCreateKeyW(HKEY_CURRENT_USER, RUN_KEY, &mut key);
+                }
                 if status.is_err() {
-                    return Err(format!("打开注册表 Run 键失败: {:?}", status));
+                    let msg = format!("打开或创建注册表 Run 键失败: {:?}", status);
+                    error!("❌ [SystemService] {}", msg);
+                    return Err(msg);
                 }
 
+                // 安全保证: exe_utf16 含结尾 NUL，字节长度为 len * 2，对齐 u8 切片安全
                 let set_res = RegSetValueExW(
                     key,
                     APP_NAME,
@@ -177,15 +189,35 @@ impl SystemService {
                 );
                 let _ = RegCloseKey(key);
                 if set_res.is_err() {
-                    return Err(format!("写入自启动注册表项失败: {:?}", set_res));
+                    let msg = format!("写入自启动注册表项失败: {:?}", set_res);
+                    error!("❌ [SystemService] {}", msg);
+                    return Err(msg);
                 }
-                info!("✅ [SystemService] 已设置开机自启动 (silent={})", silent);
+
+                self.ensure_startup_approved_enabled();
+                info!(
+                    "✅ [SystemService] 已设置开机自启动: cmd={}, silent={}",
+                    exe_str, silent
+                );
             } else {
                 let status =
                     RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, Some(0), KEY_WRITE, &mut key);
-                if status.is_ok() {
-                    let _ = RegDeleteValueW(key, APP_NAME);
-                    let _ = RegCloseKey(key);
+                if status == ERROR_FILE_NOT_FOUND {
+                    info!("⚪ [SystemService] Run 注册表键不存在，无需移除自启动项");
+                    return Ok(());
+                }
+                if status.is_err() {
+                    let msg = format!("打开注册表 Run 键失败: {:?}", status);
+                    error!("❌ [SystemService] {}", msg);
+                    return Err(msg);
+                }
+
+                let del_res = RegDeleteValueW(key, APP_NAME);
+                let _ = RegCloseKey(key);
+                if del_res.is_err() && del_res != ERROR_FILE_NOT_FOUND {
+                    let msg = format!("移除自启动注册表项失败: {:?}", del_res);
+                    error!("❌ [SystemService] {}", msg);
+                    return Err(msg);
                 }
                 info!("⚪ [SystemService] 已移除 Windows 登录启动项");
             }
@@ -193,18 +225,214 @@ impl SystemService {
         Ok(())
     }
 
-    /// 查询开机自启动状态
+    /// 查询开机自启动是否真实有效（包含路径存在性、可执行文件一致性与 StartupApproved 状态检查）
     pub fn get_autostart(&self) -> bool {
+        let Some(cmd) = self.read_autostart_command() else {
+            return false;
+        };
+        let Some((reg_exe, _)) = parse_autostart_command(&cmd) else {
+            warn!("⚠️ [SystemService] 无法解析开机自启注册表命令: {}", cmd);
+            return false;
+        };
+
+        if self.is_disabled_in_startup_approved() {
+            warn!("⚠️ [SystemService] 开机自启项已在 Windows 启动应用设置中被禁用");
+            return false;
+        }
+
+        if !Path::new(&reg_exe).exists() {
+            warn!(
+                "⚠️ [SystemService] 开机自启注册表指向的可执行文件不存在（路径已失效）: {}",
+                reg_exe
+            );
+            return false;
+        }
+
+        // Release 模式下校验注册表路径是否指向当前安装程序，防止旧目录残留导致误判
+        if !cfg!(debug_assertions) {
+            if let Ok(current_exe) = std::env::current_exe() {
+                let current_norm = normalize_windows_exe_path(&current_exe);
+                if !is_same_windows_path(&reg_exe, &current_norm) {
+                    warn!(
+                        "⚠️ [SystemService] 开机自启注册表路径与当前程序不一致: reg={}, current={}",
+                        reg_exe, current_norm
+                    );
+                    return false;
+                }
+            }
+        }
+
+        true
+    }
+
+    /// 应用启动时自动修复陈旧或路径漂移的自启动注册表项（仅 Release 模式且用户未在任务管理器禁用时触发）
+    pub fn reconcile_autostart_on_startup(&self, config_autostart: bool, silent: bool) {
+        if cfg!(debug_assertions) || !config_autostart {
+            return;
+        }
+        if self.is_disabled_in_startup_approved() {
+            warn!("⚠️ [SystemService] 检测到用户在 Windows 启动管理中禁用了 GameShot，跳过启动项自动修复");
+            return;
+        }
+        let Some(cmd) = self.read_autostart_command() else {
+            return;
+        };
+        let Some((reg_exe, reg_silent)) = parse_autostart_command(&cmd) else {
+            return;
+        };
+        let Ok(current_exe) = std::env::current_exe() else {
+            return;
+        };
+
+        let current_norm = normalize_windows_exe_path(&current_exe);
+        let path_missing = !Path::new(&reg_exe).exists();
+        let path_mismatch = !is_same_windows_path(&reg_exe, &current_norm);
+        if path_missing || path_mismatch || reg_silent != silent {
+            info!(
+                "🔄 [SystemService] 检测到陈旧开机自启项 ({} -> {}, silent: {} -> {})，正在自动校准...",
+                reg_exe, current_norm, reg_silent, silent
+            );
+            if let Err(err) = self.set_autostart(true, silent) {
+                warn!("⚠️ [SystemService] 启动时自动校准开机自启项失败: {}", err);
+            }
+        }
+    }
+
+    /// 读取 `HKCU\...\Run\GameShot` 命令行字符串
+    fn read_autostart_command(&self) -> Option<String> {
         unsafe {
             let mut key = Default::default();
             let status = RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, Some(0), KEY_READ, &mut key);
             if status.is_err() {
+                return None;
+            }
+
+            let mut data_size = 0u32;
+            let mut val_type = REG_VALUE_TYPE::default();
+            let query_len = RegQueryValueExW(
+                key,
+                APP_NAME,
+                None,
+                Some(&mut val_type),
+                None,
+                Some(&mut data_size),
+            );
+            if query_len.is_err() || data_size == 0 {
+                let _ = RegCloseKey(key);
+                return None;
+            }
+
+            let mut buf = vec![0u16; (data_size as usize + 1) / 2];
+            let query_data = RegQueryValueExW(
+                key,
+                APP_NAME,
+                None,
+                Some(&mut val_type),
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut data_size),
+            );
+            let _ = RegCloseKey(key);
+            if query_data.is_err() {
+                return None;
+            }
+
+            let actual_u16_len = (data_size as usize / 2).min(buf.len());
+            let trimmed = match buf[..actual_u16_len].iter().position(|&c| c == 0) {
+                Some(nul_idx) => &buf[..nul_idx],
+                None => &buf[..actual_u16_len],
+            };
+            let cmd = String::from_utf16_lossy(trimmed).trim().to_string();
+            if cmd.is_empty() {
+                None
+            } else {
+                Some(cmd)
+            }
+        }
+    }
+
+    /// 检查 `StartupApproved\Run\GameShot` 是否被 Windows 任务管理器/系统设置禁用
+    fn is_disabled_in_startup_approved(&self) -> bool {
+        unsafe {
+            let mut key = Default::default();
+            let status = RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                STARTUP_APPROVED_RUN_KEY,
+                Some(0),
+                KEY_READ,
+                &mut key,
+            );
+            if status.is_err() {
                 return false;
             }
-            let mut data_size = 0u32;
-            let query = RegQueryValueExW(key, APP_NAME, None, None, None, Some(&mut data_size));
+
+            let mut buf = [0u8; 12];
+            let mut data_size = buf.len() as u32;
+            let mut val_type = REG_VALUE_TYPE::default();
+            let query = RegQueryValueExW(
+                key,
+                APP_NAME,
+                None,
+                Some(&mut val_type),
+                Some(buf.as_mut_ptr()),
+                Some(&mut data_size),
+            );
             let _ = RegCloseKey(key);
-            query.is_ok() && data_size > 0
+            if query.is_err() {
+                return false;
+            }
+
+            let len = (data_size as usize).min(buf.len());
+            is_startup_approved_disabled(&buf[..len])
+        }
+    }
+
+    /// 当用户主动开启自启动时，若 `StartupApproved\Run\GameShot` 存在且为禁用态则重置为启用态
+    fn ensure_startup_approved_enabled(&self) {
+        unsafe {
+            let mut key = Default::default();
+            let status = RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                STARTUP_APPROVED_RUN_KEY,
+                Some(0),
+                KEY_READ | KEY_WRITE,
+                &mut key,
+            );
+            if status.is_err() {
+                return;
+            }
+
+            let mut buf = [0u8; 12];
+            let mut data_size = buf.len() as u32;
+            let mut val_type = REG_VALUE_TYPE::default();
+            let query = RegQueryValueExW(
+                key,
+                APP_NAME,
+                None,
+                Some(&mut val_type),
+                Some(buf.as_mut_ptr()),
+                Some(&mut data_size),
+            );
+            if query.is_ok() {
+                let len = (data_size as usize).min(buf.len());
+                if is_startup_approved_disabled(&buf[..len]) {
+                    let set_res = RegSetValueExW(
+                        key,
+                        APP_NAME,
+                        Some(0),
+                        REG_BINARY,
+                        Some(&STARTUP_APPROVED_ENABLED),
+                    );
+                    if set_res.is_ok() {
+                        info!("🔓 [SystemService] 已重置 StartupApproved\\Run\\GameShot 为启用状态");
+                    } else {
+                        warn!(
+                            "⚠️ [SystemService] 重置 StartupApproved\\Run\\GameShot 失败: {:?}",
+                            set_res
+                        );
+                    }
+                }
+            }
+            let _ = RegCloseKey(key);
         }
     }
 
@@ -357,6 +585,76 @@ fn collect_all_descendant_pids(root_pid: u32) -> Vec<u32> {
     descendants
 }
 
+/// 去除 Windows 逐字路径前缀 (`\\?\` / `\\?\UNC\`)
+fn strip_verbatim_prefix(raw: &str) -> String {
+    if let Some(unc_rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{}", unc_rest)
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
+/// 规范化可执行文件路径，避免写入带 `\\?\` 前缀的注册表命令行
+fn normalize_windows_exe_path(path: &Path) -> String {
+    strip_verbatim_prefix(&path.to_string_lossy())
+}
+
+/// 构造写入 Windows `Run` 注册表键的启动命令行
+fn build_autostart_command(exe_path: &Path, silent: bool) -> String {
+    let normalized = normalize_windows_exe_path(exe_path);
+    if silent {
+        format!("\"{}\" --silent", normalized)
+    } else {
+        format!("\"{}\"", normalized)
+    }
+}
+
+/// 解析 Windows `Run` 注册表命令行，返回 `(可执行文件路径, 是否包含 --silent 参数)`
+fn parse_autostart_command(cmd: &str) -> Option<(String, bool)> {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let (exe, rest) = if let Some(after_quote) = trimmed.strip_prefix('"') {
+        let end_quote = after_quote.find('"')?;
+        (
+            after_quote[..end_quote].trim().to_string(),
+            &after_quote[end_quote + 1..],
+        )
+    } else {
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let exe = parts.next()?.trim().to_string();
+        let rest = parts.next().unwrap_or("");
+        (exe, rest)
+    };
+
+    if exe.is_empty() {
+        return None;
+    }
+
+    let silent = rest.split_whitespace().any(|arg| arg == "--silent");
+    Some((strip_verbatim_prefix(&exe), silent))
+}
+
+/// 比较两个 Windows 文件路径是否等价（忽略大小写、斜杠方向与 `\\?\` 前缀）
+fn is_same_windows_path(a: &str, b: &str) -> bool {
+    let norm = |s: &str| -> String {
+        strip_verbatim_prefix(s.trim())
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_string()
+    };
+    norm(a).eq_ignore_ascii_case(&norm(b))
+}
+
+/// 判断 Windows `StartupApproved\Run` 二进制首字节是否标记为禁用（奇数如 0x03/0x07 表示禁用）
+fn is_startup_approved_disabled(data: &[u8]) -> bool {
+    data.first().map(|&b| (b & 0x01) != 0).unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,5 +662,58 @@ mod tests {
     #[test]
     fn test_trim_memory_working_set() {
         SystemService::trim_memory_working_set();
+    }
+
+    #[test]
+    fn test_build_and_parse_autostart_command() {
+        let p = Path::new(r"\\?\C:\Users\Demo\App\game-shot\game-shot.exe");
+        let cmd_silent = build_autostart_command(p, true);
+        assert_eq!(
+            cmd_silent,
+            r#""C:\Users\Demo\App\game-shot\game-shot.exe" --silent"#
+        );
+        assert_eq!(
+            parse_autostart_command(&cmd_silent),
+            Some((r"C:\Users\Demo\App\game-shot\game-shot.exe".to_string(), true))
+        );
+
+        let p_spaces = Path::new(r"C:\Program Files\GameShot\game-shot.exe");
+        let cmd_normal = build_autostart_command(p_spaces, false);
+        assert_eq!(cmd_normal, r#""C:\Program Files\GameShot\game-shot.exe""#);
+        assert_eq!(
+            parse_autostart_command(&cmd_normal),
+            Some((r"C:\Program Files\GameShot\game-shot.exe".to_string(), false))
+        );
+
+        assert_eq!(
+            parse_autostart_command(r"C:\GameShot\game-shot.exe --silent"),
+            Some((r"C:\GameShot\game-shot.exe".to_string(), true))
+        );
+        assert_eq!(parse_autostart_command("   "), None);
+    }
+
+    #[test]
+    fn test_is_same_windows_path() {
+        assert!(is_same_windows_path(
+            r"C:\Users\Demo\App\game-shot\game-shot.exe",
+            r"c:/Users/Demo/App/game-shot/game-shot.exe"
+        ));
+        assert!(is_same_windows_path(
+            r"\\?\C:\Users\Demo\App\game-shot\game-shot.exe",
+            r"C:\Users\Demo\App\game-shot\game-shot.exe"
+        ));
+        assert!(!is_same_windows_path(
+            r"C:\Users\Demo\App\GameShot\game-shot.exe",
+            r"C:\Users\Demo\App\game-shot\game-shot.exe"
+        ));
+    }
+
+    #[test]
+    fn test_is_startup_approved_disabled() {
+        assert!(!is_startup_approved_disabled(&[]));
+        assert!(!is_startup_approved_disabled(&[0x02, 0, 0, 0]));
+        assert!(!is_startup_approved_disabled(&[0x06, 0, 0, 0]));
+        assert!(is_startup_approved_disabled(&[0x03, 0, 0, 0]));
+        assert!(is_startup_approved_disabled(&[0x07, 0, 0, 0]));
     }
 }

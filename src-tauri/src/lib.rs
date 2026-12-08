@@ -8,6 +8,7 @@ mod tray;
 use modules::capture::service::CaptureService;
 use modules::config::service::ConfigService;
 use modules::system::service::SystemService;
+use modules::updater::service::UpdaterService;
 use tracing::info;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -18,12 +19,15 @@ pub fn run() {
     let config_service = ConfigService::new();
     let capture_service = CaptureService::new(config_service.config_ref());
     let system_service = SystemService::new();
+    let updater_service = UpdaterService::new();
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(modules::config::init(config_service.clone()))
         .plugin(modules::capture::init(capture_service.clone()))
         .plugin(modules::system::init(system_service))
+        .plugin(modules::updater::init(updater_service))
         .plugin(modules::input::init(config_service.clone(), capture_service));
 
     protocol::register_media_protocols(builder, config_service.config_ref())
@@ -51,6 +55,10 @@ pub fn run() {
             modules::system::commands::close_window,
             modules::system::commands::get_game_dvr_status,
             modules::system::commands::set_game_dvr_enabled,
+            modules::updater::commands::get_updater_runtime_info,
+            modules::updater::commands::check_update,
+            modules::updater::commands::download_and_install_update,
+            modules::updater::commands::open_release_page,
         ])
         .setup(|app| {
             tray::setup_tray_and_startup(app)?;

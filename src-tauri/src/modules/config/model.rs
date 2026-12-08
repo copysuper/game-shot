@@ -24,6 +24,20 @@ fn default_gallery_refresh_interval_secs() -> u32 {
     5
 }
 
+fn default_auto_check_update() -> bool {
+    true
+}
+
+/// 应用自动更新通道
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum UpdateChannel {
+    /// 稳定版通道 (仅追踪正式 Release)
+    #[default]
+    Stable,
+    /// 测试版通道 (追踪含 beta / rc 的最新 Prerelease 或正式版)
+    Prerelease,
+}
+
 /// 文件夹归档方式
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FolderOrganization {
@@ -93,6 +107,16 @@ pub struct AppConfig {
     /// 相册自动刷新轮询间隔 (秒)
     #[serde(default = "default_gallery_refresh_interval_secs")]
     pub gallery_refresh_interval_secs: u32,
+
+    /// 启动时是否自动检查应用更新
+    #[serde(default = "default_auto_check_update")]
+    pub auto_check_update: bool,
+    /// 更新订阅通道 (Stable 稳定版 / Prerelease 测试版)
+    #[serde(default)]
+    pub update_channel: UpdateChannel,
+    /// 用户主动选择跳过的版本号 (例如 "0.2.0")
+    #[serde(default)]
+    pub ignored_version: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -120,6 +144,9 @@ impl Default for AppConfig {
             silent_autostart: false,
             gallery_auto_refresh: true,
             gallery_refresh_interval_secs: 5,
+            auto_check_update: true,
+            update_channel: UpdateChannel::Stable,
+            ignored_version: None,
         }
     }
 }
@@ -144,6 +171,9 @@ mod tests {
         assert!(!config.autostart);
         assert!(config.gallery_auto_refresh);
         assert_eq!(config.gallery_refresh_interval_secs, 5);
+        assert!(config.auto_check_update);
+        assert_eq!(config.update_channel, UpdateChannel::Stable);
+        assert_eq!(config.ignored_version, None);
     }
 
     #[test]
@@ -156,6 +186,9 @@ mod tests {
         config.hdr_format = HdrFormat::UltraHdr;
         config.quality = 95;
         config.shortcut = TriggerKey::f12();
+        config.auto_check_update = false;
+        config.update_channel = UpdateChannel::Prerelease;
+        config.ignored_version = Some("0.2.0-beta.1".to_string());
 
         let json = serde_json::to_string_pretty(&config).unwrap();
         let deserialized: AppConfig = serde_json::from_str(&json).unwrap();
@@ -191,5 +224,8 @@ mod tests {
         assert_eq!(cfg.hdr_format, HdrFormat::UltraHdr);
         assert!(cfg.gallery_auto_refresh);
         assert_eq!(cfg.gallery_refresh_interval_secs, 5);
+        assert!(cfg.auto_check_update);
+        assert_eq!(cfg.update_channel, UpdateChannel::Stable);
+        assert_eq!(cfg.ignored_version, None);
     }
 }

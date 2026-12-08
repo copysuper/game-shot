@@ -3,6 +3,7 @@
   import NamingTemplateSettings from "$lib/components/NamingTemplateSettings.svelte";
   import QualitySettings from "$lib/components/QualitySettings.svelte";
   import FeedbackSettings from "$lib/components/FeedbackSettings.svelte";
+  import UpdateSettings from "$lib/components/UpdateSettings.svelte";
   import { openCaptureFolder, openFileInViewer } from "$lib/api/system";
   import { appState } from "$lib/stores/appState.svelte";
 
@@ -49,6 +50,7 @@
     closeToTray={config.close_to_tray}
     autostart={config.autostart}
     silentAutostart={config.silent_autostart}
+    autostartError={appState.autostartError}
     shortcut={config.shortcut}
     gameDvrEnabled={appState.gameDvrEnabled}
     gameDvrChangedNotice={appState.gameDvrChangedNotice}
@@ -60,5 +62,14 @@
     onToggleAutostart={(en) => appState.handleToggleAutostart(en)}
     onToggleSilentAutostart={(en) => appState.handleToggleSilentAutostart(en)}
     onToggleGameDvr={(en) => appState.handleToggleGameDvr(en)}
+  />
+
+  <UpdateSettings
+    autoCheckUpdate={config.auto_check_update}
+    updateChannel={config.update_channel}
+    ignoredVersion={config.ignored_version}
+    onToggleAutoCheck={(en) => appState.patchConfig({ auto_check_update: en })}
+    onChangeChannel={(ch) => appState.patchConfig({ update_channel: ch })}
+    onIgnoreVersion={(ver) => appState.patchConfig({ ignored_version: ver })}
   />
 </div>

@@ -11,6 +11,7 @@
 
   import { appState } from "$lib/stores/appState.svelte";
   import { shortcutRecorder } from "$lib/stores/shortcutRecorder.svelte";
+  import { updaterState } from "$lib/stores/updaterState.svelte";
   import { Loader2 } from "lucide-svelte";
 
   let activeTab = $state<ActiveTab>("dashboard");
@@ -49,6 +50,7 @@
     <Navigation
       {activeTab}
       captureCount={appState.recentCaptures.length}
+      hasUpdate={updaterState.hasUnreadUpdate}
       onChangeTab={(tab) => (activeTab = tab)}
     />
 

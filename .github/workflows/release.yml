@@ -28,6 +28,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -54,16 +56,59 @@ jobs:
       - name: Run Svelte type check
         run: pnpm check
 
-      - name: Build Tauri Windows installers (NSIS & MSI)
-        run: pnpm tauri build --bundles nsis,msi
+      - name: Build application binary without bundling (preserve clean Portable exe)
+        run: pnpm tauri build --no-bundle
 
-      - name: Collect installers, create portable zip, and generate SHA256SUMS
+      - name: Stage clean portable executable before bundler patches binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tauriConf = Get-Content -Raw -Path 'src-tauri/tauri.conf.json' | ConvertFrom-Json
+          $productName = $tauriConf.productName
+          $portableExe = Join-Path 'src-tauri/target/release' "$productName.exe"
+          if (-not (Test-Path $portableExe)) {
+            throw "Standalone executable not found: $portableExe"
+          }
+          $stageDir = 'portable-staging'
+          if (Test-Path $stageDir) {
+            Remove-Item -Recurse -Force $stageDir
+          }
+          New-Item -ItemType Directory -Path $stageDir | Out-Null
+          Copy-Item -Path $portableExe -Destination (Join-Path $stageDir "$productName.exe")
+
+      - name: Bundle Windows installers (NSIS & MSI) and generate updater signatures
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            Write-Host '::warning::TAURI_SIGNING_PRIVATE_KEY secret is not configured. Building installers without updater signatures.'
+            pnpm tauri bundle --bundles nsis,msi
+          } else {
+            $overrideConf = @{
+              bundle = @{
+                createUpdaterArtifacts = $true
+              }
+            } | ConvertTo-Json -Depth 5
+            $overridePath = Join-Path $PWD 'updater-bundle.json'
+            $overrideConf | Set-Content -Path $overridePath -Encoding utf8NoBOM
+            try {
+              pnpm tauri bundle --bundles nsis,msi --config $overridePath
+            } finally {
+              Remove-Item -Force $overridePath -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: Collect installers, signatures, portable zip, latest.json and SHA256SUMS
         id: package
         shell: pwsh
         env:
           GITHUB_REF_TYPE: ${{ github.ref_type }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -99,6 +144,10 @@ jobs:
           foreach ($file in $nsisFiles) {
             Copy-Item -Path $file.FullName -Destination $outDir
           }
+          $nsisSigFiles = Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis' -Filter '*.exe.sig' -File -ErrorAction SilentlyContinue
+          foreach ($file in $nsisSigFiles) {
+            Copy-Item -Path $file.FullName -Destination $outDir
+          }
 
           $msiFiles = Get-ChildItem -Path 'src-tauri/target/release/bundle/msi' -Filter '*.msi' -File -ErrorAction SilentlyContinue
           if (-not $msiFiles) {
@@ -107,13 +156,71 @@ jobs:
           foreach ($file in $msiFiles) {
             Copy-Item -Path $file.FullName -Destination $outDir
           }
+          $msiSigFiles = Get-ChildItem -Path 'src-tauri/target/release/bundle/msi' -Filter '*.msi.sig' -File -ErrorAction SilentlyContinue
+          foreach ($file in $msiSigFiles) {
+            Copy-Item -Path $file.FullName -Destination $outDir
+          }
 
-          $portableExe = Join-Path 'src-tauri/target/release' "$productName.exe"
+          $portableExe = Join-Path 'portable-staging' "$productName.exe"
           if (-not (Test-Path $portableExe)) {
-            throw "Standalone executable not found: $portableExe"
+            throw "Staged portable executable not found: $portableExe"
           }
           $portableZip = Join-Path $outDir "${productName}_${version}_x64-portable.zip"
           Compress-Archive -Path $portableExe -DestinationPath $portableZip -Force
+
+          # 若存在签名文件与 Release Tag，生成静态更新清单 latest.json
+          $primaryNsis = $nsisFiles | Select-Object -First 1
+          $primaryNsisSig = if ($primaryNsis) {
+            Get-ChildItem -Path $outDir -Filter "$($primaryNsis.Name).sig" -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          } else { $null }
+          $primaryMsi = $msiFiles | Select-Object -First 1
+          $primaryMsiSig = if ($primaryMsi) {
+            Get-ChildItem -Path $outDir -Filter "$($primaryMsi.Name).sig" -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          } else { $null }
+
+          if ($tag -and $primaryNsis -and $primaryNsisSig) {
+            $prevTag = ''
+            try {
+              $prevTag = (git describe --tags --abbrev=0 "$tag^" 2>$null)
+            } catch {
+              $prevTag = ''
+            }
+            $notes = ''
+            if ($prevTag) {
+              $notes = (git log "$prevTag..HEAD" --pretty=format:"- %s" 2>$null) -join "`n"
+            } else {
+              $notes = (git log -n 15 --pretty=format:"- %s" 2>$null) -join "`n"
+            }
+            if ([string]::IsNullOrWhiteSpace($notes)) {
+              $notes = "GameShot $tag"
+            }
+
+            $baseDownloadUrl = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$tag"
+            $nsisEntry = @{
+              signature = (Get-Content -Raw -Path $primaryNsisSig.FullName).Trim()
+              url       = "$baseDownloadUrl/$($primaryNsis.Name)"
+            }
+            $platforms = [ordered]@{
+              'windows-x86_64-nsis' = $nsisEntry
+              'windows-x86_64'      = $nsisEntry
+            }
+            if ($primaryMsi -and $primaryMsiSig) {
+              $platforms['windows-x86_64-msi'] = @{
+                signature = (Get-Content -Raw -Path $primaryMsiSig.FullName).Trim()
+                url       = "$baseDownloadUrl/$($primaryMsi.Name)"
+              }
+            }
+
+            $manifest = [ordered]@{
+              version   = $version
+              notes     = $notes
+              pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+              platforms = $platforms
+            }
+            $manifest | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $outDir 'latest.json') -Encoding utf8NoBOM
+          } else {
+            Write-Host 'Skipping latest.json generation (missing release tag or .sig files).'
+          }
 
           $checksumLines = Get-ChildItem -Path $outDir -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

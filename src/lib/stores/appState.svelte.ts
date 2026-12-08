@@ -19,6 +19,7 @@ import {
 } from "$lib/api/system";
 import { themeManager } from "$lib/theme";
 import { shortcutRecorder } from "./shortcutRecorder.svelte";
+import { updaterState } from "./updaterState.svelte";
 
 class AppState {
   config = $state<AppConfig | null>(null);
@@ -29,6 +30,7 @@ class AppState {
   statusMessage = $state("准备就绪");
   gameDvrEnabled = $state(true);
   gameDvrChangedNotice = $state<string | null>(null);
+  autostartError = $state<string | null>(null);
   deviceStatus = $state<{ connected: boolean; name: string }>({
     connected: false,
     name: "检测中...",
@@ -56,6 +58,7 @@ class AppState {
       this.config = loadedConfig;
       this.recentCaptures = recents;
       themeManager.init(loadedConfig.theme);
+      void updaterState.init(loadedConfig);
 
       try {
         this.gameDvrEnabled = await getGameDvrStatus();
@@ -74,6 +77,7 @@ class AppState {
         await onConfigChanged((newCfg) => {
           this.config = newCfg;
           themeManager.setTheme(newCfg.theme);
+          updaterState.syncIgnoredVersion(newCfg.ignored_version);
         })
       );
 
@@ -118,6 +122,7 @@ class AppState {
         clearTimeout(this.persistTimer);
         this.persistTimer = null;
       }
+      updaterState.dispose();
       unlisteners.forEach((u) => u());
     };
   }
@@ -159,6 +164,9 @@ class AppState {
     if (!this.config) return;
     const updated = { ...this.config, ...partial };
     this.config = updated;
+    if ("ignored_version" in partial) {
+      updaterState.syncIgnoredVersion(updated.ignored_version);
+    }
 
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
@@ -225,27 +233,43 @@ class AppState {
     }
   }
 
-  async handleToggleAutostart(enable: boolean) {
-    if (!this.config) return;
+  async handleToggleAutostart(enable: boolean): Promise<boolean> {
+    if (!this.config) return false;
+    this.autostartError = null;
     try {
       await setAutostart(enable, this.config.silent_autostart);
       await this.patchConfig({ autostart: enable });
       this.statusMessage = enable ? "已开启开机自启" : "已关闭开机自启";
+      return true;
     } catch (e) {
       console.error("设置自启失败:", e);
+      const errMsg = `设置开机自启失败: ${e}`;
+      this.autostartError = errMsg;
+      this.statusMessage = errMsg;
+      const real = await getAutostart().catch(() => !enable);
+      if (this.config) {
+        this.config = { ...this.config, autostart: real };
+      }
+      return false;
     }
   }
 
-  async handleToggleSilentAutostart(silent: boolean) {
-    if (!this.config) return;
+  async handleToggleSilentAutostart(silent: boolean): Promise<boolean> {
+    if (!this.config) return false;
+    this.autostartError = null;
     try {
       if (this.config.autostart) {
         await setAutostart(true, silent);
       }
       await this.patchConfig({ silent_autostart: silent });
       this.statusMessage = silent ? "已启用静默后台自启" : "已关闭静默后台自启";
+      return true;
     } catch (e) {
       console.error("更新静默自启失败:", e);
+      const errMsg = `更新静默自启失败: ${e}`;
+      this.autostartError = errMsg;
+      this.statusMessage = errMsg;
+      return false;
     }
   }
 

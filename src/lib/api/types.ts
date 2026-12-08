@@ -11,6 +11,12 @@ export type HdrMode = "DualTrack" | "HdrOnly" | "SdrOnly";
 /// HDR 图像原盘保存格式
 export type HdrFormat = "UltraHdr" | "Avif" | "Jxr";
 
+/// 应用自动更新通道
+export type UpdateChannel = "Stable" | "Prerelease";
+
+/// 当前运行包安装形态
+export type InstallKind = "Nsis" | "Msi" | "Portable";
+
 /// 向后兼容类型别名 (等价于 SdrFormat)
 export type ImageFormat = SdrFormat;
 
@@ -59,6 +65,9 @@ export interface AppConfig {
   silent_autostart: boolean;
   gallery_auto_refresh: boolean;
   gallery_refresh_interval_secs: number;
+  auto_check_update: boolean;
+  update_channel: UpdateChannel;
+  ignored_version: string | null;
   image_format?: SdrFormat;
 }
 
@@ -78,4 +87,41 @@ export interface CaptureFinishedPayload {
 export interface DeviceStatusPayload {
   connected: boolean;
   deviceName: string;
+}
+
+export interface UpdaterRuntimeInfo {
+  current_version: string;
+  install_kind: InstallKind;
+  pubkey_configured: boolean;
+}
+
+export interface UpdateInfo {
+  version: string;
+  current_version: string;
+  pub_date: string | null;
+  notes: string;
+  is_prerelease: boolean;
+  release_url: string;
+  install_kind: InstallKind;
+  can_auto_install: boolean;
+}
+
+export type UpdateCheckResult =
+  | {
+      status: "UpToDate";
+      current_version: string;
+      channel: UpdateChannel;
+      install_kind: InstallKind;
+    }
+  | ({
+      status: "Available";
+    } & UpdateInfo);
+
+export type UpdateProgressStage = "Downloading" | "Verifying" | "Installing";
+
+export interface UpdateProgressPayload {
+  stage: UpdateProgressStage;
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
 }

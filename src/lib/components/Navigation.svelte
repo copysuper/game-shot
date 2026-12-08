@@ -6,10 +6,12 @@
   let {
     activeTab,
     captureCount = 0,
+    hasUpdate = false,
     onChangeTab
   }: {
     activeTab: ActiveTab;
     captureCount?: number;
+    hasUpdate?: boolean;
     onChangeTab: (tab: ActiveTab) => void;
   } = $props();
 
@@ -34,6 +36,11 @@
         <span class="px-1.5 py-0.2 text-[10px] font-mono rounded-full {isActive ? 'bg-sky-500/20 text-sky-400 font-bold' : 'bg-[var(--bg-interactive)] text-[var(--text-muted)]'}">
           {captureCount}
         </span>
+      {:else if tab.id === 'settings' && hasUpdate}
+        <span
+          class="w-2 h-2 rounded-full bg-amber-500 dark:bg-amber-400 animate-pulse"
+          title="发现新版本"
+        ></span>
       {/if}
     </button>
   {/each}
