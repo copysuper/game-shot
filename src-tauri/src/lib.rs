@@ -22,6 +22,14 @@ pub fn run() {
     let updater_service = UpdaterService::new();
 
     let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|arg| arg == "--silent") {
+                info!("🤫 [SingleInstance] 检测到重复的 --silent 启动请求，保持静默常驻");
+                return;
+            }
+            info!("🪟 [SingleInstance] 检测到重复启动，正在唤起主窗口");
+            tray::show_main_window(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(modules::config::init(config_service.clone()))

@@ -4,8 +4,17 @@ use crate::modules::config::service::ConfigService;
 use crate::modules::system::service::SystemService;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, Manager, Runtime, Window, WindowEvent};
+use tauri::{App, AppHandle, Manager, Runtime, Window, WindowEvent};
 use tracing::info;
+
+/// 恢复并置顶聚焦主窗口（供系统托盘交互与单实例二次启动唤起共用）
+pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
 
 /// 初始化系统托盘并在 `--silent` + `silent_autostart` 时保持窗口隐藏常驻后台
 pub fn setup_tray_and_startup<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dyn std::error::Error>> {
@@ -18,13 +27,7 @@ pub fn setup_tray_and_startup<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dy
         .show_menu_on_left_click(false)
         .tooltip("GameShot - 高保真游戏截图工具")
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
-                }
-            }
+            "show" => show_main_window(app),
             "quit" => {
                 app.exit(0);
             }
@@ -37,12 +40,7 @@ pub fn setup_tray_and_startup<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dy
                 ..
             } = event
             {
-                let app = tray.app_handle();
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
-                }
+                show_main_window(tray.app_handle());
             }
         });
 
