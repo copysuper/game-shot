@@ -73,7 +73,7 @@
           应用更新 (Software Update)
         </h3>
         {#if runtime}
-          <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+          <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-secondary)] select-text">
             v{runtime.current_version}
           </span>
           <span class="px-2 py-0.5 rounded text-[10px] font-medium tag-sky">
@@ -158,7 +158,7 @@
     <div class="p-3 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start justify-between gap-3 text-xs">
       <div class="flex items-start space-x-2 text-red-500 dark:text-red-300">
         <AlertTriangle size={15} class="shrink-0 mt-0.5" />
-        <span class="leading-relaxed">{updaterState.errorMessage}</span>
+        <span class="leading-relaxed select-text">{updaterState.errorMessage}</span>
       </div>
       <button
         type="button"
@@ -176,7 +176,7 @@
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center space-x-2">
           <Sparkles size={16} class="text-sky-400 shrink-0" />
-          <span class="text-xs font-semibold text-[var(--text-primary)]">
+          <span class="text-xs font-semibold text-[var(--text-primary)] select-text">
             发现新版本 v{available.version}
           </span>
           {#if available.is_prerelease}
@@ -197,19 +197,19 @@
         {/if}
       </div>
 
-      <div class="p-2.5 rounded-md bg-[var(--code-bg)] border border-[var(--border-subtle)] text-[11px] leading-relaxed text-[var(--text-secondary)] max-h-36 overflow-y-auto whitespace-pre-wrap">
+      <div class="p-2.5 rounded-md bg-[var(--code-bg)] border border-[var(--border-subtle)] text-[11px] leading-relaxed text-[var(--text-secondary)] max-h-36 overflow-y-auto whitespace-pre-wrap select-text">
         {available.notes}
       </div>
 
       {#if !available.can_auto_install}
         <div class="p-2.5 rounded-md tag-sky text-[11px] flex items-center space-x-2">
           <ShieldAlert size={14} class="shrink-0" />
-          <span>当前为便携版运行模式，请前往 GitHub Release 下载新版便携包覆盖替换，以保留便携配置目录。</span>
+          <span class="select-text">当前为便携版运行模式，请前往 GitHub Release 下载新版便携包覆盖替换，以保留便携配置目录。</span>
         </div>
       {:else if runtime && !runtime.pubkey_configured}
         <div class="p-2.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-300 text-[11px] flex items-center space-x-2">
           <ShieldAlert size={14} class="shrink-0" />
-          <span>当前构建尚未注入更新签名公钥 (pubkey)，无法直接校验安装，请前往 GitHub Release 下载。</span>
+          <span class="select-text">当前构建尚未注入更新签名公钥 (pubkey)，无法直接校验安装，请前往 GitHub Release 下载。</span>
         </div>
       {/if}
 

@@ -228,7 +228,7 @@
     {#if autostartError}
       <div class="p-2.5 rounded-md bg-[var(--tag-amber-bg)] border border-[var(--tag-amber-border)] text-[11px] text-[var(--text-primary)] flex items-start space-x-2">
         <ShieldAlert size={14} class="shrink-0 mt-0.5 text-amber-500 dark:text-amber-400" />
-        <span>{autostartError}</span>
+        <span class="select-text">{autostartError}</span>
       </div>
     {/if}
   </div>
@@ -276,7 +276,7 @@
       <p>
         Windows 11 会把 Xbox 手柄物理 Share 键硬绑定给 Game Bar 截图，且系统设置界面已移除总开关。您可以先在系统设置关闭后台捕获，或手动授权修改以下两个仅针对<strong>当前用户 (HKCU)</strong> 的键值：
       </p>
-      <div class="p-2 rounded bg-[var(--code-bg)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)] space-y-0.5">
+      <div class="p-2 rounded bg-[var(--code-bg)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)] space-y-0.5 select-text">
         <div class="flex items-center space-x-1.5 truncate">
           <FileCode size={12} class="shrink-0 text-sky-400" />
           <span class="truncate">HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR\AppCaptureEnabled = {gameDvrEnabled ? "1" : "0"}</span>
@@ -290,7 +290,7 @@
     {#if gameDvrChangedNotice}
       <div class="p-2.5 rounded-md tag-sky text-[11px] flex items-start space-x-2">
         <Info size={14} class="shrink-0 mt-0.5" />
-        <span>{gameDvrChangedNotice}</span>
+        <span class="select-text">{gameDvrChangedNotice}</span>
       </div>
     {/if}
 

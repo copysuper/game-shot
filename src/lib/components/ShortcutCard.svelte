@@ -113,7 +113,7 @@
               {displayInfo.isGamepad ? '手柄按键/联动' : '键盘热键'}
             </span>
           </div>
-          <div class="text-[11px] text-[var(--text-muted)] font-mono mt-0.5">{displayInfo.detail}</div>
+          <div class="text-[11px] text-[var(--text-muted)] font-mono mt-0.5 select-text">{displayInfo.detail}</div>
         </div>
       </div>
 

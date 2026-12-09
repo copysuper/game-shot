@@ -161,7 +161,7 @@
       <div class="flex items-center space-x-1.5 text-[var(--text-secondary)]">
         <Gamepad2 size={16} class={appState.deviceStatus.connected ? "text-emerald-400" : "text-[var(--text-muted)]"} />
         <span class="font-medium">输入设备:</span>
-        <span class="font-mono {appState.deviceStatus.connected ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}">
+        <span class="font-mono select-text {appState.deviceStatus.connected ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}">
           {appState.deviceStatus.name}
         </span>
       </div>
@@ -179,7 +179,7 @@
 
     <div class="flex items-center space-x-1.5 text-[11px] text-[var(--text-muted)] font-mono">
       <CheckCircle2 size={13} class="text-emerald-400" />
-      <span>{appState.statusMessage}</span>
+      <span class="select-text">{appState.statusMessage}</span>
     </div>
   </div>
 </div>

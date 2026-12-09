@@ -50,7 +50,7 @@
       <div class="flex items-center justify-between">
         <div class="flex items-center space-x-1.5 truncate">
           <CheckCircle size={14} class="text-emerald-400 shrink-0" />
-          <span class="text-xs font-semibold text-[var(--text-primary)] truncate">
+          <span class="text-xs font-semibold text-[var(--text-primary)] truncate select-text">
             {payload.game_name}
           </span>
         </div>
@@ -62,7 +62,7 @@
         </button>
       </div>
 
-      <div class="flex items-center space-x-2 text-[10px] text-[var(--text-muted)]">
+      <div class="flex items-center space-x-2 text-[10px] text-[var(--text-muted)] select-text">
         <span>{payload.width}×{payload.height}</span>
         <span>·</span>
         <span>{(payload.file_size / 1024).toFixed(0)} KB</span>

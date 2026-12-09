@@ -54,7 +54,10 @@
       onChangeTab={(tab) => (activeTab = tab)}
     />
 
-    <div class="text-[11px] font-mono text-[var(--text-muted)] truncate max-w-[280px]">
+    <div
+      class="text-[11px] font-mono text-[var(--text-muted)] truncate max-w-[280px] select-text"
+      title={appState.statusMessage}
+    >
       {appState.statusMessage}
     </div>
   </div>

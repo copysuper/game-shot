@@ -69,8 +69,8 @@
       <div class="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
         <div class="flex items-center space-x-2">
           <Gamepad2 size={16} class="text-[var(--accent-text)]" />
-          <span class="font-semibold text-sm text-[var(--text-primary)]">{capture.game_name}</span>
-          <span class="text-xs text-[var(--text-muted)] font-mono">({capture.width} × {capture.height})</span>
+          <span class="font-semibold text-sm text-[var(--text-primary)] select-text">{capture.game_name}</span>
+          <span class="text-xs text-[var(--text-muted)] font-mono select-text">({capture.width} × {capture.height})</span>
           {#if capture.is_hdr}
             <span class="text-[10px] px-1.5 py-0.5 rounded tag-amber font-mono font-semibold">Ultra HDR</span>
           {/if}
@@ -104,7 +104,7 @@
 
       <!-- 底部元数据与操作工具栏 -->
       <div class="px-5 py-3.5 bg-[var(--bg-subtle)] border-t border-[var(--border-subtle)] flex items-center justify-between text-xs">
-        <div class="flex items-center space-x-4 text-[var(--text-secondary)]">
+        <div class="flex items-center space-x-4 text-[var(--text-secondary)] select-text">
           <div class="flex items-center space-x-1.5 font-mono">
             <Calendar size={13} class="text-[var(--text-muted)]" />
             <span>{capture.capture_time}</span>
