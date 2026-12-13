@@ -35,10 +35,23 @@ class AppState {
     connected: false,
     name: "检测中...",
   });
+  isWindowVisible = $state(
+    typeof document === "undefined" || document.visibilityState === "visible"
+  );
 
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private isRefreshingCaptures = false;
   private lastRefreshAt = 0;
+
+  setWindowVisible(visible: boolean) {
+    this.isWindowVisible = visible;
+    if (typeof document !== "undefined") {
+      document.documentElement.classList.toggle("window-hidden", !visible);
+    }
+    if (!visible) {
+      this.toastCapture = null;
+    }
+  }
 
   async init(): Promise<() => void> {
     const unlisteners: Array<() => void> = [];
@@ -85,7 +98,9 @@ class AppState {
         await onCaptureFinished((payload) => {
           const filtered = this.recentCaptures.filter((c) => c.file_path !== payload.file_path);
           this.recentCaptures = [payload, ...filtered.slice(0, 199)];
-          this.toastCapture = payload;
+          if (this.isWindowVisible && document.visibilityState === "visible") {
+            this.toastCapture = payload;
+          }
           this.statusMessage = `已截取 ${payload.game_name} (${(payload.file_size / 1024).toFixed(0)} KB)`;
         })
       );

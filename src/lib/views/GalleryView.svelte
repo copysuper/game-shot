@@ -28,6 +28,7 @@
   );
 
   $effect(() => {
+    if (!appState.isWindowVisible) return;
     void appState.refreshCaptures(1000);
     if (!autoRefresh) return;
     const ms = refreshIntervalSecs * 1000;
@@ -118,7 +119,7 @@
           class="flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer {autoRefresh ? 'text-sky-500 dark:text-sky-400 bg-sky-500/10' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}"
           title="切换相册定时自动刷新（进入相册或切回窗口时也会同步刷新）"
         >
-          <span class="w-1.5 h-1.5 rounded-full {autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-400/50'}"></span>
+          <span class="w-1.5 h-1.5 rounded-full {autoRefresh ? (appState.isWindowVisible ? 'bg-emerald-400 animate-pulse' : 'bg-emerald-400') : 'bg-zinc-400/50'}"></span>
           <span>自动刷新</span>
         </button>
         {#if autoRefresh}

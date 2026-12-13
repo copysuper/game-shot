@@ -362,3 +362,11 @@
 .animate-toast-in {
   animation: toast-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
+
+/* 窗口隐藏至托盘或最小化时暂停所有 CSS 动画与过渡，防止后台无意义重绘 */
+html.window-hidden *,
+html.window-hidden *::before,
+html.window-hidden *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
+}

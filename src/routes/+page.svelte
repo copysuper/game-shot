@@ -17,6 +17,7 @@
   let activeTab = $state<ActiveTab>("dashboard");
 
   onMount(() => {
+    appState.setWindowVisible(document.visibilityState === "visible");
     let cleanup: (() => void) | undefined;
     appState.init().then((fn) => {
       cleanup = fn;
@@ -30,13 +31,20 @@
       void appState.refreshCaptures(1500);
     }
   }
+  function handleVisibilityChange() {
+    const visible = document.visibilityState === "visible";
+    appState.setWindowVisible(visible);
+    if (visible) {
+      handleWindowSync();
+    }
+  }
 </script>
 
 <svelte:window
   onkeydown={(e) => shortcutRecorder.handleKeyDown(e, (key) => appState.handleSetShortcut(key))}
   onkeyup={(e) => shortcutRecorder.handleKeyUp(e, (key) => appState.handleSetShortcut(key))}
   onfocus={handleWindowSync}
-  onvisibilitychange={handleWindowSync}
+  onvisibilitychange={handleVisibilityChange}
 />
 
 <div class="flex flex-col h-screen overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">

@@ -36,17 +36,26 @@
     const handleFocus = () => {
       refreshDisplayInfo();
     };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refreshDisplayInfo();
+      }
+    };
     window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     let unlistenDisplayChanged: (() => void) | null = null;
     onDisplayChanged(() => {
-      refreshDisplayInfo();
+      if (document.visibilityState === "visible") {
+        refreshDisplayInfo();
+      }
     }).then((unlisten) => {
       unlistenDisplayChanged = unlisten;
     });
 
     return () => {
       window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (unlistenDisplayChanged) {
         unlistenDisplayChanged();
       }
